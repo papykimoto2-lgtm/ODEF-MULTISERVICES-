@@ -3,6 +3,7 @@ import { MODULES, byCode } from './modules.js';
 import { unreadCount } from './services/notifications.js';
 
 const SERVICES = {
+  cockpit: ['📊 Cockpit DG', 'Vue consolidée : résultat, trésorerie, alertes.', 3],
   parties: ['👥 Tiers', 'Clients, fournisseurs, prospects : fiche unique partagée.'],
   documents: ['🗂️ Documents', 'Contrats, devis, factures, photos, plans.'],
   approvals: ['✅ Validations', 'Demandes soumises à seuil d\'approbation.'],
