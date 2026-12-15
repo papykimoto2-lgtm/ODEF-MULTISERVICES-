@@ -1,4 +1,4 @@
-import { el, num, fmt, field, toast, select, today, downloadCsv } from '../ui.js';
+import { el, num, fmt, field, toast, select, today, downloadCsv, tidy } from '../ui.js';
 
 const SRC = [['whatsapp', 'WhatsApp'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['linkedin', 'LinkedIn'], ['terrain', 'Terrain'], ['recommandation', 'Recommandation'], ['site', 'Site web'], ['appel', 'Appel'], ['autre', 'Autre']];
 const ACT = [['appel', 'Appel'], ['whatsapp', 'WhatsApp'], ['email', 'Email'], ['visite', 'Visite'], ['note', 'Note'], ['rappel', 'Rappel']];
@@ -8,7 +8,7 @@ const fill = (t, l) => String(t).replaceAll('{{nom}}', l.name || '').replaceAll(
 
 export async function mount(root, { sb, uid, role }) {
   const rank = RANK[role] || 1;
-  const body = el('div'); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body);
+  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body);
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { error } = await p; error ? fail(error) : (toast(ok), after()); };
   const go = (k) => tabs.replaceChildren(...[['pipe', 'Pipeline', pipeline], rank >= 2 && ['ana', 'Analyse', analyse], rank >= 2 && ['tpl', 'Modèles', templates]].filter(Boolean).map(([id, l, fn]) => el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));

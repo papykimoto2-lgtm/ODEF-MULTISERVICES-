@@ -1,4 +1,4 @@
-import { el, num, fmt, field, toast, select, today, downloadCsv } from '../ui.js';
+import { el, num, fmt, field, toast, select, today, downloadCsv, tidy } from '../ui.js';
 
 const TST = { planifie: 'Planifié', en_cours: 'En cours', livre: 'Livré', annule: 'Annulé' };
 const VST = { disponible: 'Disponible', en_mission: 'En mission', maintenance: 'En maintenance', hors_service: 'Hors service' };
@@ -7,7 +7,7 @@ const CKIND = [['carburant', 'Carburant'], ['entretien', 'Entretien'], ['reparat
 
 export async function mount(root, { sb, level }) {
   const canWrite = level === 'write' || level === 'admin';
-  const body = el('div'); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body);
+  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body);
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { data, error } = await p; error ? fail(error) : (toast(typeof ok === 'function' ? ok(data) : ok), after()); };
   const go = (k) => tabs.replaceChildren(...[['trips', 'Voyages', trips], ['veh', 'Véhicules', vehicles], ['drv', 'Chauffeurs', drivers]].map(([id, l, fn]) => el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));

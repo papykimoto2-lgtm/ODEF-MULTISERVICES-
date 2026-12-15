@@ -1,4 +1,4 @@
-import { el, num, fmt, field, toast, select, today, downloadCsv } from '../ui.js';
+import { el, num, fmt, field, toast, select, today, downloadCsv, tidy } from '../ui.js';
 
 const RANK = { owner: 4, admin: 3, manager: 2, user: 1 };
 const CT = [['cdi', 'CDI'], ['cdd', 'CDD'], ['journalier', 'Journalier'], ['stage', 'Stage'], ['prestataire', 'Prestataire']];
@@ -10,7 +10,7 @@ const mon = (d) => d.slice(0, 7) + '-01';
 
 export async function mount(root, { sb, role }) {
   const rank = RANK[role] || 1;
-  const body = el('div'); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body);
+  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body);
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { error } = await p; error ? fail(error) : (toast(ok), after()); };
   const tbl = (h, rows) => el('div', { className: 'table-wrap' }, el('table', {}, el('thead', {}, el('tr', {}, ...h.map((x) => el('th', { textContent: x })))), el('tbody', {}, rows.map((r) => el('tr', {}, ...r.map((v) => el('td', { textContent: String(v ?? '') })))))));

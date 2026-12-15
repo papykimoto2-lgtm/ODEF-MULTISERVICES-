@@ -1,0 +1,44 @@
+# Démo locale ODEF (PostgreSQL + PostgREST + passerelle). NE PAS exposer sur Internet.
+# Usage : docker compose up --build   puis http://localhost:8080
+name: odef-demo
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: local-only-postgres
+      POSTGRES_DB: odef
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+      - ./db/01_platform.sql:/docker-entrypoint-initdb.d/01_platform.sql:ro
+      - ../supabase/dist/all_0001_0010.sql:/docker-entrypoint-initdb.d/02_schema.sql:ro
+      - ./db/03_demo.sql:/docker-entrypoint-initdb.d/03_demo.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d odef"]
+      interval: 3s
+      retries: 40
+  rest:
+    image: postgrest/postgrest:v12.2.3
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      PGRST_DB_URI: postgres://authenticator:authenticator-local-only@db:5432/odef
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: &jwt local-demo-jwt-secret-change-me-0123456789
+      PGRST_DB_MAX_ROWS: "1000"
+  gateway:
+    build: ./gateway
+    depends_on:
+      db: { condition: service_healthy }
+      rest: { condition: service_started }
+    environment:
+      JWT_SECRET: *jwt
+      DATABASE_URL: postgres://postgres:local-only-postgres@db:5432/odef
+      REST_URL: http://rest:3000
+      APP_DIR: /app
+    volumes:
+      - ..:/app:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+volumes:
+  dbdata:

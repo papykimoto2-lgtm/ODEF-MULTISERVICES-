@@ -1,4 +1,4 @@
-import { el, num, fmt, field, toast, select, today, downloadCsv } from '../ui.js';
+import { el, num, fmt, field, toast, select, today, downloadCsv, tidy } from '../ui.js';
 import { MODULES } from '../modules.js';
 
 const KIND = { caisse: 'Caisse', banque: 'Banque', mobile_money: 'Mobile money' };
@@ -7,7 +7,7 @@ const GL = { caisse: '571', banque: '521', mobile_money: '54' };
 export async function mount(root, { sb, admin }) {
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { error } = await p; error ? fail(error) : (toast(ok), after()); };
-  const body = el('div'); root.replaceChildren(body);
+  const body = tidy(el('div')); root.replaceChildren(body);
 
   async function main() {
     const [c, fc, acc] = await Promise.all([sb.from('acct_cash_balance').select('*').order('name'), sb.rpc('acct_forecast', { p_weeks: 8 }),
