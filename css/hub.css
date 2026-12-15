@@ -46,3 +46,4 @@ select{min-height:44px;border:1px solid #c5ced6;border-radius:10px;padding:0 8px
 .chk{display:inline-flex;gap:6px;align-items:center;font-weight:400}.chk input{width:auto;min-height:0}.checks{display:flex;gap:14px;flex-wrap:wrap}
 .btnlink{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:10px;background:#16a34a;color:#fff;text-decoration:none;font-weight:600}
 .notif.read{opacity:.55}.notif.warn{border-left:4px solid #f59e0b}.notif.alert{border-left:4px solid #dc2626}
+.lowrow{border-left:4px solid #dc2626}
