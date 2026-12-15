@@ -10,6 +10,8 @@ const SERVICES = {
   notifications: ['🔔 Notifications', 'Alertes et rappels.'],
   facturation: ['🧾 Facturation', 'Factures clients et fournisseurs, avoirs, règlements.', 2],
   tresorerie: ['💰 Trésorerie', 'Caisse, banque, mobile money, prévisions.', 2],
+  crm: ['🤝 CRM', 'Prospects, pipeline commercial, relances, analyse.'],
+  rh: ['🧑‍💼 Ressources humaines', 'Personnel, présences, congés, états de paie.'],
   compta: ['📒 Comptabilité', 'SYSCOHADA : journaux, grand livre, balance, analytique.', 2]
 };
 const RANK = { owner: 4, admin: 3, manager: 2, user: 1 };

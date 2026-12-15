@@ -17,3 +17,6 @@ select public.seed_materiaux_catalog(id) from public.tenants where slug = 'odef'
 
 -- Comptabilité (plan SYSCOHADA socle, journaux, exercice courant, caisse/banque)
 select public.seed_compta(id) from public.tenants where slug = 'odef';
+
+-- CRM : pipeline commercial par défaut (9 étapes, configurables ensuite)
+select public.seed_crm(id) from public.tenants where slug = 'odef';
