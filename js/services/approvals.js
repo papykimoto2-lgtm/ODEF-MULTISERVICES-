@@ -1,4 +1,4 @@
-import { el, field, fmt, num, toast, select } from '../ui.js';
+import { el, field, fmt, num, toast, select, tidy } from '../ui.js';
 
 const KINDS = [['demande_achat', 'Demande d\'achat'], ['depense_exceptionnelle', 'Dépense exceptionnelle'], ['paiement_fournisseur', 'Paiement fournisseur'],
   ['remise_commerciale', 'Remise commerciale'], ['annulation_facture', 'Annulation de facture'], ['ajustement_stock', 'Ajustement de stock'], ['transfert_financier', 'Transfert financier']];
@@ -10,7 +10,7 @@ const RANK = { owner: 4, admin: 3, manager: 2, user: 1 };
 export async function mount(root, ctx) {
   const { sb, uid, role, admin, modules } = ctx;
   const fail = (e) => toast(e?.message || 'Erreur', true);
-  const body = el('div');
+  const body = tidy(el('div'));
   const tabs = el('nav', { className: 'tabs' });
   root.replaceChildren(tabs, body);
   const tab = (k) => tabs.replaceChildren(...[['todo', 'À valider'], ['mine', 'Mes demandes'], ['new', 'Nouvelle'], admin && ['rules', 'Règles']].filter(Boolean).map(([id, l]) =>

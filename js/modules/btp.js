@@ -1,4 +1,4 @@
-import { el, num, fmt, field, today, toast, downloadCsv, select } from '../ui.js';
+import { el, num, fmt, field, today, toast, downloadCsv, select, tidy } from '../ui.js';
 
 const KINDS = [['villa', 'Villa'], ['magasin', 'Magasin'], ['immeuble', 'Immeuble'], ['renovation', 'Rénovation'], ['autre', 'Autre']];
 const STATUS = [['devis', 'Devis'], ['en_cours', 'En cours'], ['suspendu', 'Suspendu'], ['termine', 'Terminé'], ['annule', 'Annulé']];
@@ -9,7 +9,7 @@ const label = (list, v) => (list.find((x) => x[0] === v) || [, v])[1];
 export async function mount(root, { sb, level }) {
   const canWrite = level === 'write' || level === 'admin';
   const canDelProject = level === 'admin';
-  const body = el('div');
+  const body = tidy(el('div'));
   const tabs = el('nav', { className: 'tabs' });
   root.replaceChildren(tabs, body);
 

@@ -1,4 +1,4 @@
-import { el, num, fmt, field, toast, select, downloadCsv } from '../ui.js';
+import { el, num, fmt, field, toast, select, downloadCsv, tidy } from '../ui.js';
 import { byCode } from '../modules.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -27,7 +27,7 @@ function trendChart(data) {
 
 export async function mount(root, { sb }) {
   const P = periods(); let key = 'mois';
-  const body = el('div'); const sel = select(Object.entries(P).map(([k, v]) => [k, v[2]]), key);
+  const body = tidy(el('div')); const sel = select(Object.entries(P).map(([k, v]) => [k, v[2]]), key);
   root.replaceChildren(el('div', { className: 'bar-top' }, field('Période', sel), el('button', { className: 'ghost', textContent: 'Actualiser', onclick: load })), body);
   sel.onchange = () => { key = sel.value; load(); };
 

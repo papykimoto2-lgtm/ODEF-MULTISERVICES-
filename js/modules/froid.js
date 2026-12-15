@@ -1,4 +1,4 @@
-import { el, num, fmt, field, toast, select, today, downloadCsv } from '../ui.js';
+import { el, num, fmt, field, toast, select, today, downloadCsv, tidy } from '../ui.js';
 
 const EQ = [['split', 'Split'], ['cassette', 'Cassette'], ['gainable', 'Gainable'], ['armoire', 'Armoire'], ['chambre_froide', 'Chambre froide'], ['autre', 'Autre']];
 const IK = [['depannage', 'Dépannage'], ['entretien', 'Entretien'], ['installation', 'Installation'], ['visite', 'Visite / devis']];
@@ -8,7 +8,7 @@ const COV = { garantie: 'sous garantie', contrat: 'couvert par contrat' };
 
 export async function mount(root, { sb, level }) {
   const canWrite = level === 'write' || level === 'admin';
-  const body = el('div'); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body);
+  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body);
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { data, error } = await p; error ? fail(error) : (toast(typeof ok === 'function' ? ok(data) : ok), after()); };
   const go = (k) => tabs.replaceChildren(...[['int', 'Interventions', interventions], ['eq', 'Équipements', equipment], ['ctr', 'Contrats', contracts]].map(([id, l, fn]) => el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));

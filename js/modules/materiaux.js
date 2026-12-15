@@ -1,4 +1,4 @@
-import { el, num, fmt, field, toast, downloadCsv, select, today } from '../ui.js';
+import { el, num, fmt, field, toast, downloadCsv, select, today, tidy } from '../ui.js';
 
 const ORDER_ST = { brouillon: 'Brouillon', en_validation: 'En validation', commande: 'Commandée', recu_partiel: 'Reçue partiellement', recu: 'Reçue', annule: 'Annulée' };
 const SALE_ST = { brouillon: 'Brouillon', en_validation: 'En validation', confirme: 'Confirmée (réservée)', livre: 'Livrée', annule: 'Annulée' };
@@ -8,7 +8,7 @@ const q3 = (n) => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 3 }).f
 
 export async function mount(root, { sb, level }) {
   const canWrite = level === 'write' || level === 'admin';
-  const body = el('div');
+  const body = tidy(el('div'));
   const tabs = el('nav', { className: 'tabs' });
   root.replaceChildren(tabs, body);
   const fail = (e) => toast(e?.message || 'Erreur', true);

@@ -24,3 +24,6 @@ export const select = (opts, value) => {
   opts.forEach(([v, l]) => s.append(el('option', { value: v, textContent: l, selected: v === value })));
   return s;
 };
+
+// Évite l'affichage de « false » quand un enfant conditionnel est absent dans replaceChildren
+export const tidy = (n) => { const o = n.replaceChildren.bind(n); n.replaceChildren = (...k) => o(...k.flat().filter((x) => x != null && x !== false)); return n; };

@@ -1,4 +1,4 @@
-import { el, num, fmt, field, toast, select, today, downloadCsv } from '../ui.js';
+import { el, num, fmt, field, toast, select, today, downloadCsv, tidy } from '../ui.js';
 import { MODULES } from '../modules.js';
 
 const POLES = MODULES.map((m) => [m.code, m.label]);
@@ -6,7 +6,7 @@ const POLES = MODULES.map((m) => [m.code, m.label]);
 export async function mount(root, { sb, admin }) {
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { data, error } = await p; error ? fail(error) : (toast(ok), after(data)); };
-  const tabs = el('nav', { className: 'tabs' }); const body = el('div'); root.replaceChildren(tabs, body);
+  const tabs = el('nav', { className: 'tabs' }); const body = tidy(el('div')); root.replaceChildren(tabs, body);
   const go = (k) => tabs.replaceChildren(...[['bal', 'Balance', balance], ['gl', 'Grand livre', ledger], ['jr', 'Journaux', journal], ['od', 'Saisie OD', manual], ['pole', 'Résultat par pôle', poles],
     ['yr', 'Exercices', years], ['plan', 'Plan comptable', plan], ['cfg', 'Paramètres', settings]].map(([id, l, fn]) => el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));
   const y0 = () => `${new Date().getFullYear()}-01-01`; const y1 = () => `${new Date().getFullYear()}-12-31`;

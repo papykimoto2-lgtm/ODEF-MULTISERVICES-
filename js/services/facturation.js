@@ -1,4 +1,4 @@
-import { el, num, fmt, field, toast, select, today, downloadCsv } from '../ui.js';
+import { el, num, fmt, field, toast, select, today, downloadCsv, tidy } from '../ui.js';
 import { MODULES } from '../modules.js';
 
 const IST = { brouillon: 'Brouillon', emise: 'Émise', payee_partielle: 'Payée partiellement', payee: 'Payée', annulee: 'Annulée' };
@@ -11,7 +11,7 @@ const waNum = (s) => { const d = digits(s).replace(/^00/, ''); return d.length =
 export async function mount(root, ctx) {
   const { sb, admin } = ctx;
   const canWrite = admin;
-  const body = el('div'); const tabs = el('nav', { className: 'tabs' });
+  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' });
   root.replaceChildren(tabs, body);
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { data, error } = await p; error ? fail(error) : (toast(typeof ok === 'function' ? ok(data) : ok), after()); };
