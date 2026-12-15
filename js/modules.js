@@ -1,7 +1,7 @@
 // Registre des modules. Ajouter un module = ajouter une entrée ici + une ligne SQL dans `modules`.
 export const MODULES = [
   { code: 'btp', label: 'BTP & Construction', icon: '🏗️', desc: 'Villas, magasins, immeubles, gros œuvre, finition, rénovation.',
-    features: ['Chantiers & phases', 'Devis & débours secs', 'Situations de travaux', 'Sous-traitants', 'Suivi matériaux & main-d\'œuvre'] },
+    features: ['Chantiers & phases', 'Devis & débours secs', 'Dépenses par chantier'] },
   { code: 'immo', label: 'Immobilier', icon: '🏠', desc: 'Vente de villas et terrains, achat, location.',
     features: ['Biens & terrains', 'Clients & prospects', 'Ventes & échéanciers', 'Baux & loyers', 'Apporteurs'] },
   { code: 'transport', label: 'Transport & Logistique', icon: '🚛', desc: 'Livraison de matériaux sur chantier, Abidjan et environs, camion-benne.',

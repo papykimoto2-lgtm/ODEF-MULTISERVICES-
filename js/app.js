@@ -11,7 +11,7 @@ const sb = CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY
   ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } })
   : null;
 
-const state = { profile: null, tenant: null, allowed: new Set(), fails: 0, lockUntil: 0 };
+const state = { profile: null, tenant: null, allowed: new Set(), levels: new Map(), fails: 0, lockUntil: 0 };
 
 function show(view) {
   ['#login', '#hub', '#module'].forEach((id) => { $(id).hidden = id !== view; });
@@ -29,14 +29,16 @@ async function loadSession() {
     sb.from('profiles').select('full_name, role, active, tenant_id').eq('id', session.user.id).single(),
     sb.from('tenants').select('name').single(),
     sb.from('tenant_modules').select('module_code').eq('enabled', true),
-    sb.from('user_modules').select('module_code').eq('user_id', session.user.id)
+    sb.from('user_modules').select('module_code, level').eq('user_id', session.user.id)
   ]);
   if (p.error || !p.data?.active) { await sb.auth.signOut(); return renderLogin('Compte inactif ou introuvable.'); }
   state.profile = p.data;
   state.tenant = t.data;
   const enabled = new Set((tm.data || []).map((r) => r.module_code));
   const mine = new Set((um.data || []).map((r) => r.module_code));
+  state.levels = new Map((um.data || []).map((r) => [r.module_code, r.level]));
   const admin = ['owner', 'admin'].includes(p.data.role);
+  state.admin = admin;
   state.allowed = new Set([...enabled].filter((c) => admin || mine.has(c)));
   route();
 }
@@ -68,7 +70,15 @@ function renderModule(code) {
   show('#module');
   $('#m-title').textContent = `${m.icon} ${m.label}`;
   $('#m-desc').textContent = m.desc;
-  $('#m-features').replaceChildren(...m.features.map((f) => el('li', { textContent: f })));
+  const box = $('#m-body');
+  box.replaceChildren();
+  const level = state.admin ? 'admin' : state.levels.get(code) || 'read';
+  import(`./modules/${code}.js`).then((mod) => mod.mount(box, { sb, level }), () => {
+    $('#m-feat-title').hidden = false;
+    $('#m-features').replaceChildren(...m.features.map((f) => el('li', { textContent: f })));
+  });
+  $('#m-feat-title').hidden = true;
+  $('#m-features').replaceChildren();
   sb.rpc('log_action', { p_action: 'open_module', p_module: code });
 }
 
@@ -94,7 +104,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 });
 
 document.querySelectorAll('[data-logout]').forEach((b) => b.addEventListener('click', async () => {
-  await sb?.auth.signOut(); Object.assign(state, { profile: null, tenant: null, allowed: new Set() }); renderLogin();
+  await sb?.auth.signOut(); Object.assign(state, { profile: null, tenant: null, allowed: new Set(), levels: new Map(), admin: false }); renderLogin();
 }));
 window.addEventListener('hashchange', route);
 $('#foot').textContent = `📍 ${CFG.ADDRESS} · WhatsApp ${CFG.WHATSAPP} · Tél ${CFG.PHONE}`;
