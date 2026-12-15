@@ -1,0 +1,10 @@
+-- À exécuter UNE fois (SQL editor, rôle postgres) après création du 1er utilisateur Auth.
+-- Remplacer :uid par l'UUID de l'utilisateur (Auth > Users).
+with t as (
+  insert into public.tenants (name, slug) values ('ODEF Multiservices','odef') returning id
+), m as (
+  insert into public.tenant_modules (tenant_id, module_code)
+  select t.id, code from t, public.modules returning tenant_id
+)
+insert into public.profiles (id, tenant_id, full_name, role)
+select ':uid'::uuid, id, 'Administrateur', 'owner' from t;

@@ -1,0 +1,103 @@
+import { CFG } from './config.js';
+import { MODULES, byCode } from './modules.js';
+
+const $ = (s) => document.querySelector(s);
+const el = (tag, props = {}, ...kids) => {
+  const n = Object.assign(document.createElement(tag), props);
+  kids.forEach((k) => n.append(k));
+  return n;
+};
+const sb = CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY
+  ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } })
+  : null;
+
+const state = { profile: null, tenant: null, allowed: new Set(), fails: 0, lockUntil: 0 };
+
+function show(view) {
+  ['#login', '#hub', '#module'].forEach((id) => { $(id).hidden = id !== view; });
+}
+
+function renderLogin(msg = '') {
+  show('#login');
+  $('#login-msg').textContent = msg;
+}
+
+async function loadSession() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return renderLogin();
+  const [p, t, tm, um] = await Promise.all([
+    sb.from('profiles').select('full_name, role, active, tenant_id').eq('id', session.user.id).single(),
+    sb.from('tenants').select('name').single(),
+    sb.from('tenant_modules').select('module_code').eq('enabled', true),
+    sb.from('user_modules').select('module_code').eq('user_id', session.user.id)
+  ]);
+  if (p.error || !p.data?.active) { await sb.auth.signOut(); return renderLogin('Compte inactif ou introuvable.'); }
+  state.profile = p.data;
+  state.tenant = t.data;
+  const enabled = new Set((tm.data || []).map((r) => r.module_code));
+  const mine = new Set((um.data || []).map((r) => r.module_code));
+  const admin = ['owner', 'admin'].includes(p.data.role);
+  state.allowed = new Set([...enabled].filter((c) => admin || mine.has(c)));
+  route();
+}
+
+function renderHub() {
+  show('#hub');
+  $('#who').textContent = `${state.profile.full_name || 'Utilisateur'} · ${state.profile.role}`;
+  $('#tenant-name').textContent = state.tenant?.name || CFG.COMPANY;
+  const grid = $('#grid');
+  grid.replaceChildren(...MODULES.map((m) => {
+    const ok = state.allowed.has(m.code);
+    const card = el('a', { className: 'card' + (ok ? '' : ' off'), href: ok ? `#/m/${m.code}` : '#/' , role: 'listitem' },
+      el('span', { className: 'ico', textContent: m.icon }),
+      el('strong', { textContent: m.label }),
+      el('small', { textContent: m.desc }));
+    if (!ok) card.setAttribute('aria-disabled', 'true');
+    return card;
+  }));
+  const q = $('#search');
+  q.oninput = () => {
+    const v = q.value.trim().toLowerCase();
+    [...grid.children].forEach((c) => { c.hidden = v && !c.textContent.toLowerCase().includes(v); });
+  };
+}
+
+function renderModule(code) {
+  const m = byCode(code);
+  if (!m || !state.allowed.has(code)) { location.hash = '#/'; return; }
+  show('#module');
+  $('#m-title').textContent = `${m.icon} ${m.label}`;
+  $('#m-desc').textContent = m.desc;
+  $('#m-features').replaceChildren(...m.features.map((f) => el('li', { textContent: f })));
+  sb.rpc('log_action', { p_action: 'open_module', p_module: code });
+}
+
+function route() {
+  if (!state.profile) return;
+  const m = location.hash.match(/^#\/m\/([a-z_]+)$/);
+  m ? renderModule(m[1]) : renderHub();
+}
+
+$('#login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!sb) return renderLogin('Configurer js/config.js (URL et clé publique Supabase).');
+  if (Date.now() < state.lockUntil) return renderLogin('Trop de tentatives. Patientez 60 s.');
+  const f = new FormData(e.target);
+  const { error } = await sb.auth.signInWithPassword({ email: String(f.get('email')).trim(), password: String(f.get('password')) });
+  if (error) {
+    if (++state.fails >= 5) { state.lockUntil = Date.now() + 60000; state.fails = 0; }
+    return renderLogin('Identifiants invalides.');
+  }
+  state.fails = 0;
+  e.target.reset();
+  loadSession();
+});
+
+document.querySelectorAll('[data-logout]').forEach((b) => b.addEventListener('click', async () => {
+  await sb?.auth.signOut(); Object.assign(state, { profile: null, tenant: null, allowed: new Set() }); renderLogin();
+}));
+window.addEventListener('hashchange', route);
+$('#foot').textContent = `📍 ${CFG.ADDRESS} · WhatsApp ${CFG.WHATSAPP} · Tél ${CFG.PHONE}`;
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+sb ? loadSession() : renderLogin('Configurer js/config.js (URL et clé publique Supabase).');
