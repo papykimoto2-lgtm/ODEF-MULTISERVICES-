@@ -8,3 +8,6 @@ with t as (
 )
 insert into public.profiles (id, tenant_id, full_name, role)
 select ':uid'::uuid, id, 'Administrateur', 'owner' from t;
+
+-- Règles de validation par défaut (paramétrables ensuite dans l'application)
+select public.seed_default_rules(id) from public.tenants where slug = 'odef';
