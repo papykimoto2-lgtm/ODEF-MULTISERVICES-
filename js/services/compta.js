@@ -101,7 +101,7 @@ export async function mount(root, { sb, admin }) {
 
   async function settings() {
     go('cfg'); const { data, error } = await sb.from('tenant_settings').select('*').single(); if (error) return fail(error); const s = data;
-    const f = Object.fromEntries(['legal_name', 'tax_id', 'rccm', 'tax_regime', 'address', 'phone', 'email', 'invoice_footer', 'einvoice_provider'].map((k) => [k, el('input', { value: s[k] || '', maxLength: 300 })]));
+    const f = Object.fromEntries(['legal_name', 'tax_id', 'rccm', 'tax_regime', 'address', 'phone', 'email', 'invoice_footer', 'einvoice_provider', 'immosuite_url'].map((k) => [k, el('input', { value: s[k] || '', maxLength: 300 })]));
     f.vat_rate = el('input', { type: 'number', min: 0, max: 30, step: 0.5, value: s.vat_rate }); const ei = el('input', { type: 'checkbox', checked: s.einvoice_enabled });
     Object.values(f).forEach((n) => { n.disabled = !admin; }); ei.disabled = !admin;
     body.replaceChildren(el('form', { className: 'form', onsubmit: (e) => { e.preventDefault(); const row = Object.fromEntries(Object.entries(f).map(([k, n]) => [k, n.value.trim() || null])); row.vat_rate = num(f.vat_rate.value) || 18; row.einvoice_enabled = ei.checked;
@@ -110,6 +110,7 @@ export async function mount(root, { sb, admin }) {
       field('Adresse', f.address), el('div', { className: 'grid3' }, field('Téléphone', f.phone), field('E-mail', f.email), field('TVA par défaut %', f.vat_rate)), field('Pied de facture', f.invoice_footer),
       el('h3', { textContent: 'Facture électronique (point d\'extension)' }), el('label', { className: 'chk' }, ei, 'Mettre en file d\'envoi chaque facture émise'), field('Fournisseur / plateforme', f.einvoice_provider),
       el('p', { className: 'muted', textContent: 'Les factures émises sont placées dans la file `acct_einvoice_outbox` (charge utile neutre). Le connecteur vers la plateforme fiscale reste à brancher (Edge Function) : voir docs/EINVOICE_EXTENSION.md.' }),
+      el('h3', { textContent: 'ImmoSuite' }), field('URL ImmoSuite (https://…)', f.immosuite_url),
       admin && el('button', { type: 'submit', textContent: 'Enregistrer' })));
   }
   balance();
