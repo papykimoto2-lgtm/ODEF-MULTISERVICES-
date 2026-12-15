@@ -24,10 +24,19 @@
 <main id="hub" hidden>
   <header>
     <div><h1 id="tenant-name"></h1><small id="who"></small></div>
-    <button data-logout type="button">Déconnexion</button>
+    <div class="hdr-actions"><a data-bell class="bell" href="#/s/notifications" aria-label="Notifications">🔔</a><button data-logout type="button">Déconnexion</button></div>
   </header>
   <input id="search" type="search" placeholder="Rechercher un module…" aria-label="Rechercher">
   <section id="grid" role="list"></section>
+  <h2 id="svc-title">Services transverses</h2>
+  <section id="services" class="svc"></section>
+</main>
+
+<main id="service" hidden>
+  <header><a href="#/" class="back">← Hub</a><div class="hdr-actions"><a data-bell class="bell" href="#/s/notifications" aria-label="Notifications">🔔</a><button data-logout type="button">Déconnexion</button></div></header>
+  <h1 id="s-title"></h1>
+  <p id="s-desc"></p>
+  <div id="s-body"></div>
 </main>
 
 <main id="module" hidden>

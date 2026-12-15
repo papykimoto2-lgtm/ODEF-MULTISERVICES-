@@ -1,5 +1,13 @@
 import { CFG } from './config.js';
 import { MODULES, byCode } from './modules.js';
+import { unreadCount } from './services/notifications.js';
+
+const SERVICES = {
+  parties: ['👥 Tiers', 'Clients, fournisseurs, prospects : fiche unique partagée.'],
+  documents: ['🗂️ Documents', 'Contrats, devis, factures, photos, plans.'],
+  approvals: ['✅ Validations', 'Demandes soumises à seuil d\'approbation.'],
+  notifications: ['🔔 Notifications', 'Alertes et rappels.']
+};
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -11,10 +19,10 @@ const sb = CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY
   ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } })
   : null;
 
-const state = { profile: null, tenant: null, allowed: new Set(), levels: new Map(), fails: 0, lockUntil: 0 };
+const state = { uid: null, bell: 0, profile: null, tenant: null, allowed: new Set(), levels: new Map(), fails: 0, lockUntil: 0 };
 
 function show(view) {
-  ['#login', '#hub', '#module'].forEach((id) => { $(id).hidden = id !== view; });
+  ['#login', '#hub', '#module', '#service'].forEach((id) => { $(id).hidden = id !== view; });
 }
 
 function renderLogin(msg = '') {
@@ -33,6 +41,7 @@ async function loadSession() {
   ]);
   if (p.error || !p.data?.active) { await sb.auth.signOut(); return renderLogin('Compte inactif ou introuvable.'); }
   state.profile = p.data;
+  state.uid = session.user.id;
   state.tenant = t.data;
   const enabled = new Set((tm.data || []).map((r) => r.module_code));
   const mine = new Set((um.data || []).map((r) => r.module_code));
@@ -40,7 +49,34 @@ async function loadSession() {
   const admin = ['owner', 'admin'].includes(p.data.role);
   state.admin = admin;
   state.allowed = new Set([...enabled].filter((c) => admin || mine.has(c)));
+  state.canWrite = admin || [...state.levels.values()].some((l) => l === 'write' || l === 'admin');
+  state.hasAny = admin || mine.size > 0;
+  refreshBell();
+  clearInterval(state.timer);
+  state.timer = setInterval(refreshBell, 60000);
   route();
+}
+
+async function refreshBell() {
+  if (!state.profile) return;
+  state.bell = await unreadCount(sb);
+  document.querySelectorAll('[data-bell]').forEach((b) => { b.textContent = state.bell ? `🔔 ${state.bell}` : '🔔'; b.classList.toggle('alert', state.bell > 0); });
+}
+
+function ctx() {
+  return { sb, uid: state.uid, tenantId: state.profile.tenant_id, role: state.profile.role, admin: state.admin, canWrite: state.canWrite, refreshBell,
+    modules: MODULES.filter((m) => state.allowed.has(m.code)) };
+}
+
+function renderService(name) {
+  if (!SERVICES[name] || !state.hasAny) { location.hash = '#/'; return; }
+  show('#service');
+  $('#s-title').textContent = SERVICES[name][0];
+  $('#s-desc').textContent = SERVICES[name][1];
+  const box = $('#s-body');
+  box.replaceChildren();
+  import(`./services/${name}.js`).then((mod) => mod.mount(box, ctx()));
+  refreshBell();
 }
 
 function renderHub() {
@@ -57,6 +93,9 @@ function renderHub() {
     if (!ok) card.setAttribute('aria-disabled', 'true');
     return card;
   }));
+  $('#services').replaceChildren(...Object.entries(SERVICES).map(([k, [t, d]]) => el('a', { className: 'card sm', href: `#/s/${k}` }, el('strong', { textContent: t }), el('small', { textContent: d }))));
+  $('#services').hidden = !state.hasAny;
+  $('#svc-title').hidden = !state.hasAny;
   const q = $('#search');
   q.oninput = () => {
     const v = q.value.trim().toLowerCase();
@@ -85,7 +124,8 @@ function renderModule(code) {
 function route() {
   if (!state.profile) return;
   const m = location.hash.match(/^#\/m\/([a-z_]+)$/);
-  m ? renderModule(m[1]) : renderHub();
+  const sv = location.hash.match(/^#\/s\/([a-z_]+)$/);
+  m ? renderModule(m[1]) : sv ? renderService(sv[1]) : renderHub();
 }
 
 $('#login-form').addEventListener('submit', async (e) => {
@@ -104,7 +144,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 });
 
 document.querySelectorAll('[data-logout]').forEach((b) => b.addEventListener('click', async () => {
-  await sb?.auth.signOut(); Object.assign(state, { profile: null, tenant: null, allowed: new Set(), levels: new Map(), admin: false }); renderLogin();
+  await sb?.auth.signOut(); clearInterval(state.timer); Object.assign(state, { uid: null, profile: null, tenant: null, allowed: new Set(), levels: new Map(), admin: false }); renderLogin();
 }));
 window.addEventListener('hashchange', route);
 $('#foot').textContent = `📍 ${CFG.ADDRESS} · WhatsApp ${CFG.WHATSAPP} · Tél ${CFG.PHONE}`;
