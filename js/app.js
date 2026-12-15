@@ -6,8 +6,13 @@ const SERVICES = {
   parties: ['👥 Tiers', 'Clients, fournisseurs, prospects : fiche unique partagée.'],
   documents: ['🗂️ Documents', 'Contrats, devis, factures, photos, plans.'],
   approvals: ['✅ Validations', 'Demandes soumises à seuil d\'approbation.'],
-  notifications: ['🔔 Notifications', 'Alertes et rappels.']
+  notifications: ['🔔 Notifications', 'Alertes et rappels.'],
+  facturation: ['🧾 Facturation', 'Factures clients et fournisseurs, avoirs, règlements.', 2],
+  tresorerie: ['💰 Trésorerie', 'Caisse, banque, mobile money, prévisions.', 2],
+  compta: ['📒 Comptabilité', 'SYSCOHADA : journaux, grand livre, balance, analytique.', 2]
 };
+const RANK = { owner: 4, admin: 3, manager: 2, user: 1 };
+const allowedService = (k) => state.hasAny && (RANK[state.profile.role] || 1) >= (SERVICES[k][2] || 1);
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -69,7 +74,7 @@ function ctx() {
 }
 
 function renderService(name) {
-  if (!SERVICES[name] || !state.hasAny) { location.hash = '#/'; return; }
+  if (!SERVICES[name] || !allowedService(name)) { location.hash = '#/'; return; }
   show('#service');
   $('#s-title').textContent = SERVICES[name][0];
   $('#s-desc').textContent = SERVICES[name][1];
@@ -93,7 +98,7 @@ function renderHub() {
     if (!ok) card.setAttribute('aria-disabled', 'true');
     return card;
   }));
-  $('#services').replaceChildren(...Object.entries(SERVICES).map(([k, [t, d]]) => el('a', { className: 'card sm', href: `#/s/${k}` }, el('strong', { textContent: t }), el('small', { textContent: d }))));
+  $('#services').replaceChildren(...Object.entries(SERVICES).filter(([k]) => allowedService(k)).map(([k, [t, d]]) => el('a', { className: 'card sm', href: `#/s/${k}` }, el('strong', { textContent: t }), el('small', { textContent: d }))));
   $('#services').hidden = !state.hasAny;
   $('#svc-title').hidden = !state.hasAny;
   const q = $('#search');

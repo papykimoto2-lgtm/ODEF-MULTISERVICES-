@@ -1,0 +1,1731 @@
+-- ODEF ERP : migrations 0001→0005 (à exécuter UNE fois sur projet vierge)
+
+-- ===== 0001_core_hub.sql =====
+-- ODEF MULTISERVICES — noyau hub (multi-tenant, RLS, audit)
+create extension if not exists pgcrypto;
+
+create table public.tenants (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (length(name) between 2 and 120),
+  slug text not null unique check (slug ~ '^[a-z0-9-]{3,40}$'),
+  country text not null default 'CI',
+  currency text not null default 'XOF',
+  created_at timestamptz not null default now()
+);
+
+create table public.modules (
+  code text primary key check (code ~ '^[a-z_]{2,20}$'),
+  label text not null,
+  icon text,
+  sort smallint not null default 0
+);
+
+create table public.tenant_modules (
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  module_code text not null references public.modules(code),
+  enabled boolean not null default true,
+  primary key (tenant_id, module_code)
+);
+
+create table public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  full_name text check (length(full_name) <= 120),
+  role text not null default 'user' check (role in ('owner','admin','manager','user')),
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+create index on public.profiles (tenant_id);
+
+create table public.user_modules (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  module_code text not null references public.modules(code),
+  level text not null default 'read' check (level in ('read','write','admin')),
+  primary key (user_id, module_code)
+);
+
+create table public.audit_log (
+  id bigint generated always as identity primary key,
+  tenant_id uuid references public.tenants(id) on delete cascade,
+  user_id uuid,
+  action text not null,
+  module_code text,
+  entity text,
+  entity_id text,
+  meta jsonb,
+  created_at timestamptz not null default now()
+);
+create index on public.audit_log (tenant_id, created_at desc);
+
+-- Helpers (security definer : évitent la récursion RLS)
+create function public.auth_tenant() returns uuid
+language sql stable security definer set search_path = '' as $$
+  select tenant_id from public.profiles where id = auth.uid() and active
+$$;
+
+create function public.auth_role() returns text
+language sql stable security definer set search_path = '' as $$
+  select role from public.profiles where id = auth.uid() and active
+$$;
+
+create function public.has_module(m text, need text default 'read') returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.profiles p
+    join public.tenant_modules tm on tm.tenant_id = p.tenant_id and tm.module_code = m and tm.enabled
+    left join public.user_modules um on um.user_id = p.id and um.module_code = m
+    where p.id = auth.uid() and p.active
+      and (p.role in ('owner','admin')
+        or case need
+             when 'read'  then um.level in ('read','write','admin')
+             when 'write' then um.level in ('write','admin')
+             else um.level = 'admin' end)
+  )
+$$;
+
+create function public.log_action(p_action text, p_module text default null,
+  p_entity text default null, p_entity_id text default null, p_meta jsonb default null)
+returns void language sql security definer set search_path = '' as $$
+  insert into public.audit_log (tenant_id, user_id, action, module_code, entity, entity_id, meta)
+  select tenant_id, id, left(p_action, 80), p_module, p_entity, p_entity_id, p_meta
+  from public.profiles where id = auth.uid() and active
+$$;
+
+create function public.set_my_name(p_name text) returns void
+language sql security definer set search_path = '' as $$
+  update public.profiles set full_name = left(trim(p_name), 120) where id = auth.uid()
+$$;
+
+-- RLS
+alter table public.tenants        enable row level security;
+alter table public.modules        enable row level security;
+alter table public.tenant_modules enable row level security;
+alter table public.profiles       enable row level security;
+alter table public.user_modules   enable row level security;
+alter table public.audit_log      enable row level security;
+
+create policy modules_read on public.modules for select to authenticated using (true);
+create policy tenants_read on public.tenants for select to authenticated using (id = public.auth_tenant());
+create policy tm_read on public.tenant_modules for select to authenticated using (tenant_id = public.auth_tenant());
+create policy tm_admin on public.tenant_modules for all to authenticated
+  using (tenant_id = public.auth_tenant() and public.auth_role() in ('owner','admin'))
+  with check (tenant_id = public.auth_tenant() and public.auth_role() in ('owner','admin'));
+
+create policy profiles_read on public.profiles for select to authenticated using (tenant_id = public.auth_tenant());
+create policy profiles_admin_upd on public.profiles for update to authenticated
+  using (tenant_id = public.auth_tenant() and public.auth_role() in ('owner','admin'))
+  with check (tenant_id = public.auth_tenant() and public.auth_role() in ('owner','admin'));
+
+create policy um_read on public.user_modules for select to authenticated
+  using (user_id = auth.uid() or (public.auth_role() in ('owner','admin')
+    and user_id in (select id from public.profiles where tenant_id = public.auth_tenant())));
+create policy um_admin on public.user_modules for all to authenticated
+  using (public.auth_role() in ('owner','admin')
+    and user_id in (select id from public.profiles where tenant_id = public.auth_tenant()))
+  with check (public.auth_role() in ('owner','admin')
+    and user_id in (select id from public.profiles where tenant_id = public.auth_tenant()));
+
+create policy audit_read on public.audit_log for select to authenticated
+  using (tenant_id = public.auth_tenant() and public.auth_role() in ('owner','admin'));
+
+-- Moindre privilège : aucune écriture directe hors RLS/RPC
+revoke all on public.audit_log from anon, authenticated;
+grant select on public.audit_log to authenticated;
+revoke all on public.tenants, public.modules, public.tenant_modules, public.profiles, public.user_modules from anon;
+revoke insert, delete on public.profiles from authenticated;
+revoke insert, update, delete on public.tenants, public.modules from authenticated;
+revoke update (id, tenant_id, role, active, created_at) on public.profiles from authenticated; -- ré-accordé ci-dessous aux colonnes admin
+grant update (role, active, full_name) on public.profiles to authenticated;
+revoke execute on all functions in schema public from public, anon;
+grant execute on all functions in schema public to authenticated;
+
+insert into public.modules (code, label, icon, sort) values
+ ('btp','BTP & Construction','🏗️',1),
+ ('immo','Immobilier','🏠',2),
+ ('transport','Transport & Logistique','🚛',3),
+ ('engins','Location d''engins','🚜',4),
+ ('materiaux','Matériaux de construction','🧱',5),
+ ('soudure','Soudure & Fabrication métallique','🔧',6),
+ ('froid','Froid & Climatisation','❄️',7);
+
+-- ===== 0002_btp.sql =====
+-- Module BTP : chantiers, phases, dépenses, devis (débours sec x coefficient)
+create table public.btp_projects (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  code text,
+  name text not null check (length(name) between 2 and 160),
+  client_name text check (length(client_name) <= 160),
+  client_phone text check (length(client_phone) <= 30),
+  site_address text check (length(site_address) <= 300),
+  kind text not null default 'villa' check (kind in ('villa','magasin','immeuble','renovation','autre')),
+  status text not null default 'devis' check (status in ('devis','en_cours','suspendu','termine','annule')),
+  budget numeric(15,0) not null default 0 check (budget >= 0),
+  start_date date, end_date date,
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now(),
+  check (end_date is null or start_date is null or end_date >= start_date),
+  unique (id, tenant_id), unique (tenant_id, code)
+);
+create index on public.btp_projects (tenant_id, created_at desc);
+
+create table public.btp_phases (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant(),
+  project_id uuid not null,
+  name text not null check (length(name) between 2 and 120),
+  progress smallint not null default 0 check (progress between 0 and 100),
+  sort smallint not null default 0,
+  foreign key (project_id, tenant_id) references public.btp_projects(id, tenant_id) on delete cascade,
+  unique (id, tenant_id)
+);
+create index on public.btp_phases (project_id);
+
+create table public.btp_expenses (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant(),
+  project_id uuid not null,
+  phase_id uuid references public.btp_phases(id) on delete set null,
+  spent_on date not null default current_date,
+  category text not null check (category in ('materiaux','main_oeuvre','sous_traitance','transport','engins','divers')),
+  label text not null check (length(label) between 2 and 200),
+  supplier text check (length(supplier) <= 160),
+  amount numeric(15,0) not null check (amount > 0),
+  paid boolean not null default true,
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now(),
+  foreign key (project_id, tenant_id) references public.btp_projects(id, tenant_id) on delete cascade
+);
+create index on public.btp_expenses (project_id, spent_on desc);
+
+create table public.btp_quotes (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  number text,
+  project_id uuid,
+  client_name text not null check (length(client_name) between 2 and 160),
+  title text check (length(title) <= 200),
+  coef numeric(5,3) not null default 1.250 check (coef between 1 and 5),
+  tva_rate numeric(4,2) not null default 18 check (tva_rate between 0 and 30),
+  status text not null default 'brouillon' check (status in ('brouillon','envoye','accepte','refuse')),
+  valid_until date,
+  notes text check (length(notes) <= 2000),
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now(),
+  foreign key (project_id, tenant_id) references public.btp_projects(id, tenant_id),
+  unique (id, tenant_id), unique (tenant_id, number)
+);
+create index on public.btp_quotes (tenant_id, created_at desc);
+
+create table public.btp_quote_lines (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant(),
+  quote_id uuid not null,
+  position int not null default 0,
+  designation text not null check (length(designation) between 1 and 300),
+  unit text not null default 'u' check (length(unit) <= 12),
+  qty numeric(14,3) not null default 1 check (qty >= 0),
+  unit_cost numeric(15,2) not null default 0 check (unit_cost >= 0),
+  foreign key (quote_id, tenant_id) references public.btp_quotes(id, tenant_id) on delete cascade
+);
+create index on public.btp_quote_lines (quote_id, position);
+
+-- Numérotation (verrou par tenant)
+create function public.btp_project_code() returns trigger language plpgsql as $$
+declare n int;
+begin
+  if new.code is null then
+    perform pg_advisory_xact_lock(hashtext(new.tenant_id::text || 'p'));
+    select coalesce(max(substring(code from '(\d+)$')::int), 0) + 1 into n from public.btp_projects where tenant_id = new.tenant_id;
+    new.code := 'CH-' || to_char(now(), 'YY') || '-' || lpad(n::text, 3, '0');
+  end if;
+  return new;
+end $$;
+create function public.btp_quote_number() returns trigger language plpgsql as $$
+declare n int;
+begin
+  if new.number is null then
+    perform pg_advisory_xact_lock(hashtext(new.tenant_id::text || 'q'));
+    select coalesce(max(substring(number from '(\d+)$')::int), 0) + 1 into n from public.btp_quotes where tenant_id = new.tenant_id;
+    new.number := 'DV-' || to_char(now(), 'YY') || '-' || lpad(n::text, 3, '0');
+  end if;
+  return new;
+end $$;
+create trigger btp_projects_code before insert on public.btp_projects for each row execute function public.btp_project_code();
+create trigger btp_quotes_code   before insert on public.btp_quotes   for each row execute function public.btp_quote_number();
+
+create function public.btp_default_phases() returns trigger language plpgsql as $$
+begin
+  insert into public.btp_phases (tenant_id, project_id, name, sort) values
+    (new.tenant_id, new.id, 'Terrassement & fondations', 1),
+    (new.tenant_id, new.id, 'Gros œuvre', 2),
+    (new.tenant_id, new.id, 'Second œuvre', 3),
+    (new.tenant_id, new.id, 'Finitions', 4);
+  return new;
+end $$;
+create trigger btp_projects_phases after insert on public.btp_projects for each row execute function public.btp_default_phases();
+
+-- Audit
+create function public.btp_audit() returns trigger language plpgsql security definer set search_path = '' as $$
+declare r record;
+begin
+  r := case when tg_op = 'DELETE' then old else new end;
+  insert into public.audit_log (tenant_id, user_id, action, module_code, entity, entity_id)
+  values (r.tenant_id, auth.uid(), tg_op, 'btp', tg_table_name, r.id::text);
+  return null;
+end $$;
+create trigger audit_btp_projects after insert or update or delete on public.btp_projects for each row execute function public.btp_audit();
+create trigger audit_btp_expenses after insert or update or delete on public.btp_expenses for each row execute function public.btp_audit();
+create trigger audit_btp_quotes   after insert or update or delete on public.btp_quotes   for each row execute function public.btp_audit();
+
+-- Vues (droits de l'appelant => RLS appliquée)
+create view public.btp_project_summary with (security_invoker = true) as
+select p.*, coalesce(e.spent, 0) as spent, coalesce(ph.progress, 0) as progress
+from public.btp_projects p
+left join (select project_id, sum(amount) spent from public.btp_expenses group by 1) e on e.project_id = p.id
+left join (select project_id, round(avg(progress))::int progress from public.btp_phases group by 1) ph on ph.project_id = p.id;
+
+create view public.btp_quote_summary with (security_invoker = true) as
+select q.*, coalesce(sum(l.qty * l.unit_cost), 0) as debourse
+from public.btp_quotes q left join public.btp_quote_lines l on l.quote_id = q.id
+group by q.id;
+
+-- Sauvegarde atomique d'un devis (security invoker => RLS)
+create function public.btp_save_quote(p_quote jsonb, p_lines jsonb) returns uuid
+language plpgsql as $$
+declare v_id uuid := nullif(p_quote->>'id', '')::uuid;
+begin
+  if jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) > 500 then raise exception 'lignes invalides'; end if;
+  if v_id is null then
+    insert into public.btp_quotes (client_name, title, coef, tva_rate, status, valid_until, notes, project_id)
+    values (p_quote->>'client_name', nullif(p_quote->>'title',''), (p_quote->>'coef')::numeric, (p_quote->>'tva_rate')::numeric,
+            coalesce(p_quote->>'status','brouillon'), nullif(p_quote->>'valid_until','')::date, nullif(p_quote->>'notes',''), nullif(p_quote->>'project_id','')::uuid)
+    returning id into v_id;
+  else
+    update public.btp_quotes set client_name = p_quote->>'client_name', title = nullif(p_quote->>'title',''),
+      coef = (p_quote->>'coef')::numeric, tva_rate = (p_quote->>'tva_rate')::numeric, status = coalesce(p_quote->>'status','brouillon'),
+      valid_until = nullif(p_quote->>'valid_until','')::date, notes = nullif(p_quote->>'notes',''), project_id = nullif(p_quote->>'project_id','')::uuid
+    where id = v_id;
+    if not found then raise exception 'devis introuvable'; end if;
+    delete from public.btp_quote_lines where quote_id = v_id;
+  end if;
+  insert into public.btp_quote_lines (quote_id, position, designation, unit, qty, unit_cost)
+  select v_id, ord, l->>'designation', coalesce(nullif(l->>'unit',''), 'u'), (l->>'qty')::numeric, (l->>'unit_cost')::numeric
+  from jsonb_array_elements(p_lines) with ordinality t(l, ord);
+  return v_id;
+end $$;
+
+-- RLS
+do $$
+declare t text;
+begin
+  foreach t in array array['btp_projects','btp_phases','btp_expenses','btp_quotes','btp_quote_lines'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('create policy %I on public.%I for select to authenticated using (tenant_id = public.auth_tenant() and public.has_module(''btp''))', t||'_s', t);
+    execute format('create policy %I on public.%I for insert to authenticated with check (tenant_id = public.auth_tenant() and public.has_module(''btp'',''write''))', t||'_i', t);
+    execute format('create policy %I on public.%I for update to authenticated using (tenant_id = public.auth_tenant() and public.has_module(''btp'',''write'')) with check (tenant_id = public.auth_tenant() and public.has_module(''btp'',''write''))', t||'_u', t);
+    execute format('create policy %I on public.%I for delete to authenticated using (tenant_id = public.auth_tenant() and public.has_module(''btp'',%L))', t||'_d', t, case when t = 'btp_projects' then 'admin' else 'write' end);
+    execute format('revoke all on public.%I from anon', t);
+  end loop;
+end $$;
+revoke all on public.btp_project_summary, public.btp_quote_summary from anon;
+grant select on public.btp_project_summary, public.btp_quote_summary to authenticated;
+revoke execute on function public.btp_save_quote(jsonb, jsonb) from public, anon;
+grant execute on function public.btp_save_quote(jsonb, jsonb) to authenticated;
+
+-- ===== 0003_shared_services.sql =====
+-- J2 : services transverses — tiers, documents, notifications, validations
+create function public.role_rank(r text) returns int language sql immutable as $$
+  select case r when 'owner' then 4 when 'admin' then 3 when 'manager' then 2 else 1 end $$;
+
+create function public.has_any_module(need text default 'read') returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid() and p.active and (
+      p.role in ('owner','admin') or exists (
+        select 1 from public.user_modules um
+        join public.tenant_modules tm on tm.tenant_id = p.tenant_id and tm.module_code = um.module_code and tm.enabled
+        where um.user_id = p.id and case need
+          when 'read' then um.level in ('read','write','admin')
+          when 'write' then um.level in ('write','admin')
+          else um.level = 'admin' end))) $$;
+
+create function public.audit_row() returns trigger language plpgsql security definer set search_path = '' as $$
+declare r record;
+begin
+  r := case when tg_op = 'DELETE' then old else new end;
+  insert into public.audit_log (tenant_id, user_id, action, module_code, entity, entity_id)
+  values (r.tenant_id, auth.uid(), tg_op, nullif(tg_argv[0], ''), tg_table_name, r.id::text);
+  return null;
+end $$;
+
+-- ===== Tiers partagés =====
+create table public.parties (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  name text not null check (length(name) between 2 and 160),
+  roles text[] not null default '{client}'
+    check (cardinality(roles) between 1 and 5 and roles <@ array['client','fournisseur','prospect','employe','autre']),
+  is_company boolean not null default false,
+  phone text check (length(phone) <= 30),
+  whatsapp text check (length(whatsapp) <= 30),
+  email text check (length(email) <= 160 and (email is null or email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$')),
+  address text check (length(address) <= 300),
+  city text check (length(city) <= 80),
+  tax_id text check (length(tax_id) <= 40),
+  notes text check (length(notes) <= 1000),
+  active boolean not null default true,
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now(),
+  unique (id, tenant_id)
+);
+create index on public.parties (tenant_id, lower(name));
+create index on public.parties using gin (roles);
+
+-- ===== Documents =====
+create table public.documents (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  module_code text references public.modules(code),
+  title text not null check (length(title) between 2 and 200),
+  kind text not null default 'autre' check (kind in ('contrat','devis','facture','bon','photo','rapport','plan','technique','administratif','justificatif','autre')),
+  storage_path text not null unique check (storage_path !~ '\.\.'),
+  mime text not null check (mime in ('application/pdf','image/jpeg','image/png','image/webp',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')),
+  size_bytes int not null check (size_bytes between 1 and 10485760),
+  doc_group uuid not null default gen_random_uuid(),
+  version int not null default 1 check (version >= 1),
+  party_id uuid references public.parties(id),
+  entity text check (length(entity) <= 60),
+  entity_id text check (length(entity_id) <= 60),
+  uploaded_by uuid not null default auth.uid(),
+  created_at timestamptz not null default now(),
+  unique (doc_group, version)
+);
+create index on public.documents (tenant_id, created_at desc);
+create index on public.documents (entity, entity_id);
+
+-- ===== Notifications =====
+create table public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  title text not null, body text,
+  level text not null default 'info' check (level in ('info','warn','alert')),
+  link text check (link is null or link ~ '^#/[A-Za-z0-9/_-]*$'),
+  module_code text,
+  read_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index on public.notifications (user_id, read_at, created_at desc);
+
+-- ===== Validations =====
+create table public.approval_rules (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  kind text not null check (kind in ('demande_achat','depense_exceptionnelle','paiement_fournisseur','remise_commerciale','annulation_facture','ajustement_stock','transfert_financier')),
+  module_code text references public.modules(code),
+  threshold numeric(15,0) not null default 0 check (threshold >= 0),
+  approver_role text not null check (approver_role in ('manager','admin','owner')),
+  enabled boolean not null default true,
+  unique nulls not distinct (tenant_id, kind, module_code, threshold)
+);
+
+create table public.approvals (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  kind text not null check (kind in ('demande_achat','depense_exceptionnelle','paiement_fournisseur','remise_commerciale','annulation_facture','ajustement_stock','transfert_financier')),
+  module_code text references public.modules(code),
+  entity text check (length(entity) <= 60), entity_id text check (length(entity_id) <= 60),
+  title text not null check (length(title) between 2 and 200),
+  amount numeric(15,0) not null default 0 check (amount >= 0),
+  status text not null default 'pending' check (status in ('pending','approved','rejected','cancelled')),
+  required_role text check (required_role in ('manager','admin','owner')),
+  requested_by uuid not null,
+  decided_by uuid, decided_at timestamptz, decision_note text check (length(decision_note) <= 500),
+  created_at timestamptz not null default now()
+);
+create index on public.approvals (tenant_id, status, created_at desc);
+
+create function public.request_approval(p_kind text, p_module text, p_entity text, p_entity_id text, p_title text, p_amount numeric default 0)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_t uuid := public.auth_tenant(); v_rule record; v_id uuid; v_status text := 'pending'; v_req text;
+begin
+  if v_t is null then raise exception 'non autorisé'; end if;
+  if p_module is null then
+    if not public.has_any_module() then raise exception 'non autorisé'; end if;
+  elsif not public.has_module(p_module) then raise exception 'module interdit'; end if;
+  select * into v_rule from public.approval_rules
+    where tenant_id = v_t and kind = p_kind and enabled and (module_code is null or module_code = p_module) and threshold <= coalesce(p_amount, 0)
+    order by threshold desc, (module_code is not null) desc limit 1;
+  if found then v_req := v_rule.approver_role;
+  elsif exists (select 1 from public.approval_rules where tenant_id = v_t and kind = p_kind and enabled) then v_status := 'approved'; -- sous le plus petit seuil
+  else v_req := 'admin'; end if; -- aucune règle : prudence
+  insert into public.approvals (tenant_id, kind, module_code, entity, entity_id, title, amount, status, required_role, requested_by,
+                                decided_by, decided_at, decision_note)
+  values (v_t, p_kind, p_module, p_entity, p_entity_id, left(p_title, 200), coalesce(p_amount, 0), v_status, v_req, auth.uid(),
+          case when v_status = 'approved' then auth.uid() end, case when v_status = 'approved' then now() end,
+          case when v_status = 'approved' then 'Sous le seuil : validation automatique' end)
+  returning id into v_id;
+  if v_status = 'pending' then
+    insert into public.notifications (tenant_id, user_id, title, body, level, link, module_code)
+    select v_t, p.id, 'Validation requise', left(p_title, 200), 'warn', '#/s/approvals', p_module
+    from public.profiles p where p.tenant_id = v_t and p.active and p.id <> auth.uid() and public.role_rank(p.role) >= public.role_rank(v_req);
+  end if;
+  return v_id;
+end $$;
+
+create function public.decide_approval(p_id uuid, p_approve boolean, p_note text default null)
+returns void language plpgsql security definer set search_path = '' as $$
+declare a public.approvals; v_t uuid := public.auth_tenant();
+begin
+  select * into a from public.approvals where id = p_id and tenant_id = v_t for update;
+  if not found then raise exception 'demande introuvable'; end if;
+  if a.status <> 'pending' then raise exception 'demande déjà traitée'; end if;
+  if public.role_rank(public.auth_role()) < public.role_rank(a.required_role) then raise exception 'rôle insuffisant'; end if;
+  if a.requested_by = auth.uid() and exists (select 1 from public.profiles p where p.tenant_id = v_t and p.active and p.id <> auth.uid()
+       and public.role_rank(p.role) >= public.role_rank(a.required_role)) then
+    raise exception 'auto-validation interdite'; end if;
+  if not p_approve and coalesce(trim(p_note), '') = '' then raise exception 'motif obligatoire'; end if;
+  update public.approvals set status = case when p_approve then 'approved' else 'rejected' end, decided_by = auth.uid(),
+    decided_at = now(), decision_note = left(nullif(trim(p_note), ''), 500) where id = p_id;
+  insert into public.notifications (tenant_id, user_id, title, body, level, link, module_code)
+  values (v_t, a.requested_by, case when p_approve then 'Demande approuvée' else 'Demande refusée' end, left(a.title, 200),
+          case when p_approve then 'info' else 'alert' end, '#/s/approvals', a.module_code);
+end $$;
+
+create function public.cancel_approval(p_id uuid) returns void language sql security definer set search_path = '' as $$
+  update public.approvals set status = 'cancelled' where id = p_id and requested_by = auth.uid() and status = 'pending' $$;
+
+create function public.seed_default_rules(p_tenant uuid) returns void language sql security definer set search_path = '' as $$
+  insert into public.approval_rules (tenant_id, kind, threshold, approver_role)
+  select p_tenant, k, t.th, t.r from unnest(array['demande_achat','depense_exceptionnelle','paiement_fournisseur','transfert_financier']) k,
+    (values (100000, 'manager'), (1000000, 'admin'), (5000000, 'owner')) t(th, r)
+  union all select p_tenant, 'remise_commerciale', 50000, 'manager' union all select p_tenant, 'remise_commerciale', 500000, 'admin'
+  union all select p_tenant, 'annulation_facture', 0, 'admin' union all select p_tenant, 'ajustement_stock', 0, 'manager'
+  on conflict do nothing $$;
+
+-- Audit
+create trigger audit_parties   after insert or update or delete on public.parties        for each row execute function public.audit_row('');
+create trigger audit_documents after insert or update or delete on public.documents      for each row execute function public.audit_row('');
+create trigger audit_rules     after insert or update or delete on public.approval_rules for each row execute function public.audit_row('');
+create trigger audit_approvals after insert or update or delete on public.approvals      for each row execute function public.audit_row('');
+
+-- RLS
+alter table public.parties enable row level security;
+alter table public.documents enable row level security;
+alter table public.notifications enable row level security;
+alter table public.approval_rules enable row level security;
+alter table public.approvals enable row level security;
+
+create policy parties_s on public.parties for select to authenticated using (tenant_id = public.auth_tenant() and public.has_any_module());
+create policy parties_i on public.parties for insert to authenticated with check (tenant_id = public.auth_tenant() and public.has_any_module('write'));
+create policy parties_u on public.parties for update to authenticated using (tenant_id = public.auth_tenant() and public.has_any_module('write'))
+  with check (tenant_id = public.auth_tenant() and public.has_any_module('write'));
+
+create policy docs_s on public.documents for select to authenticated using (tenant_id = public.auth_tenant()
+  and case when module_code is null then public.has_any_module() else public.has_module(module_code) end);
+create policy docs_i on public.documents for insert to authenticated with check (tenant_id = public.auth_tenant() and uploaded_by = auth.uid()
+  and storage_path like tenant_id::text || '/%'
+  and case when module_code is null then public.has_any_module('write') else public.has_module(module_code, 'write') end);
+create policy docs_d on public.documents for delete to authenticated using (tenant_id = public.auth_tenant() and public.auth_role() in ('owner','admin'));
+
+create policy notif_s on public.notifications for select to authenticated using (user_id = auth.uid());
+create policy notif_u on public.notifications for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy notif_d on public.notifications for delete to authenticated using (user_id = auth.uid());
+
+create policy rules_s on public.approval_rules for select to authenticated using (tenant_id = public.auth_tenant() and public.has_any_module());
+create policy rules_w on public.approval_rules for all to authenticated using (tenant_id = public.auth_tenant() and public.auth_role() in ('owner','admin'))
+  with check (tenant_id = public.auth_tenant() and public.auth_role() in ('owner','admin'));
+create policy appr_s on public.approvals for select to authenticated using (tenant_id = public.auth_tenant()
+  and (requested_by = auth.uid() or public.role_rank(public.auth_role()) >= 2));
+
+-- Privilèges : écritures uniquement via RLS / RPC
+revoke all on public.parties, public.documents, public.notifications, public.approval_rules, public.approvals from anon;
+revoke delete on public.parties from authenticated;
+revoke update on public.documents from authenticated;
+revoke insert, update, delete on public.approvals from authenticated;
+revoke insert on public.notifications from authenticated;
+revoke update on public.notifications from authenticated;
+grant update (read_at) on public.notifications to authenticated;
+
+revoke execute on function public.request_approval(text,text,text,text,text,numeric), public.decide_approval(uuid,boolean,text),
+  public.cancel_approval(uuid), public.seed_default_rules(uuid), public.role_rank(text), public.has_any_module(text), public.audit_row() from public, anon;
+grant execute on function public.request_approval(text,text,text,text,text,numeric), public.decide_approval(uuid,boolean,text),
+  public.cancel_approval(uuid), public.role_rank(text), public.has_any_module(text) to authenticated;
+revoke execute on function public.seed_default_rules(uuid) from authenticated;
+
+-- Durcissement global : TRUNCATE contourne la RLS, jamais utile côté API
+revoke truncate, references, trigger on all tables in schema public from anon, authenticated;
+
+-- Lecture d'un fichier : même droit que la ligne `documents` correspondante
+create function public.can_read_doc(p_path text) returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.documents d where d.storage_path = p_path and d.tenant_id = public.auth_tenant()
+    and case when d.module_code is null then public.has_any_module() else public.has_module(d.module_code) end) $$;
+revoke execute on function public.can_read_doc(text) from public, anon;
+grant execute on function public.can_read_doc(text) to authenticated;
+
+-- Storage (si présent : Supabase) : bucket privé, 10 Mo, types limités
+do $$
+begin
+  if exists (select 1 from pg_namespace where nspname = 'storage') then
+    insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+    values ('docs', 'docs', false, 10485760, array['application/pdf','image/jpeg','image/png','image/webp',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])
+    on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+    execute $p$create policy docs_obj_s on storage.objects for select to authenticated using (bucket_id = 'docs' and public.can_read_doc(name))$p$;
+    execute $p$create policy docs_obj_i on storage.objects for insert to authenticated with check (bucket_id = 'docs'
+      and (storage.foldername(name))[1] = public.auth_tenant()::text and public.has_any_module('write'))$p$;
+    execute $p$create policy docs_obj_d on storage.objects for delete to authenticated using (bucket_id = 'docs'
+      and (storage.foldername(name))[1] = public.auth_tenant()::text and (public.auth_role() in ('owner','admin') or owner_id = auth.uid()::text))$p$;
+  end if;
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    alter publication supabase_realtime add table public.notifications;
+  end if;
+end $$;
+
+-- ===== 0004_materiaux.sql =====
+-- J3 : Matériaux — catalogue, stock CMUP, achats, ventes, inventaire, approvisionnement chantiers
+create table public.mat_categories (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  name text not null check (length(name) between 2 and 80),
+  unique (tenant_id, name)
+);
+
+create table public.mat_products (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  ref text not null check (length(ref) between 1 and 40),
+  name text not null check (length(name) between 2 and 160),
+  category_id uuid references public.mat_categories(id),
+  unit text not null default 'u' check (length(unit) between 1 and 12),
+  sale_price numeric(15,0) not null default 0 check (sale_price >= 0),
+  wholesale_price numeric(15,0) not null default 0 check (wholesale_price >= 0),
+  avg_cost numeric(15,4) not null default 0 check (avg_cost >= 0),          -- CMUP (géré par le serveur)
+  stock_qty numeric(14,3) not null default 0 check (stock_qty >= 0),
+  reserved_qty numeric(14,3) not null default 0 check (reserved_qty >= 0),
+  alert_threshold numeric(14,3) not null default 0 check (alert_threshold >= 0),
+  supplier_id uuid references public.parties(id),
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  unique (tenant_id, ref), unique (id, tenant_id),
+  check (reserved_qty <= stock_qty)
+);
+
+create table public.mat_movements (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null,
+  product_id uuid not null,
+  kind text not null check (kind in ('entree_achat','sortie_vente','sortie_chantier','retour_client','retour_fournisseur','inventaire','ajustement')),
+  qty numeric(14,3) not null check (qty <> 0),
+  unit_cost numeric(15,4) not null default 0,
+  stock_after numeric(14,3) not null,
+  avg_cost_after numeric(15,4) not null,
+  ref_type text, ref_id uuid, project_id uuid, note text,
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now(),
+  foreign key (product_id, tenant_id) references public.mat_products(id, tenant_id)
+);
+create index on public.mat_movements (product_id, created_at desc);
+
+create table public.mat_orders (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  number text,
+  supplier_id uuid not null references public.parties(id),
+  status text not null default 'brouillon' check (status in ('brouillon','en_validation','commande','recu_partiel','recu','annule')),
+  order_date date not null default current_date,
+  notes text check (length(notes) <= 1000),
+  approval_id uuid,
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now(),
+  unique (tenant_id, number), unique (id, tenant_id)
+);
+create table public.mat_order_lines (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant(),
+  order_id uuid not null, product_id uuid not null,
+  qty_ordered numeric(14,3) not null check (qty_ordered > 0),
+  qty_received numeric(14,3) not null default 0 check (qty_received >= 0),
+  unit_cost numeric(15,2) not null default 0 check (unit_cost >= 0),
+  check (qty_received <= qty_ordered),
+  foreign key (order_id, tenant_id) references public.mat_orders(id, tenant_id) on delete cascade,
+  foreign key (product_id, tenant_id) references public.mat_products(id, tenant_id)
+);
+create index on public.mat_order_lines (order_id);
+
+create table public.mat_sales (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  number text,
+  customer_id uuid references public.parties(id),
+  channel text not null default 'comptoir' check (channel in ('comptoir','livraison','chantier_interne')),
+  tier text not null default 'detail' check (tier in ('detail','gros')),
+  project_id uuid,
+  status text not null default 'brouillon' check (status in ('brouillon','en_validation','confirme','livre','annule')),
+  discount numeric(15,0) not null default 0 check (discount >= 0),
+  delivery_address text check (length(delivery_address) <= 300),
+  notes text check (length(notes) <= 1000),
+  delivery_number text,
+  approval_id uuid,
+  delivered_at timestamptz,
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now(),
+  unique (tenant_id, number), unique (id, tenant_id),
+  foreign key (project_id, tenant_id) references public.btp_projects(id, tenant_id),
+  check (channel <> 'chantier_interne' or project_id is not null)
+);
+create table public.mat_sale_lines (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant(),
+  sale_id uuid not null, product_id uuid not null,
+  qty numeric(14,3) not null check (qty > 0),
+  unit_price numeric(15,2) not null default 0 check (unit_price >= 0),
+  unit_cost numeric(15,4) not null default 0,
+  foreign key (sale_id, tenant_id) references public.mat_sales(id, tenant_id) on delete cascade,
+  foreign key (product_id, tenant_id) references public.mat_products(id, tenant_id)
+);
+create index on public.mat_sale_lines (sale_id);
+
+create table public.mat_adjustments (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null,
+  product_id uuid not null,
+  counted_qty numeric(14,3) not null check (counted_qty >= 0),
+  note text check (length(note) <= 300),
+  status text not null default 'pending' check (status in ('pending','applied','rejected')),
+  approval_id uuid,
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now(),
+  foreign key (product_id, tenant_id) references public.mat_products(id, tenant_id)
+);
+
+alter table public.btp_expenses add column source_sale_id uuid;
+create unique index on public.btp_expenses (source_sale_id) where source_sale_id is not null;
+
+-- Numérotation
+create function public.mat_number() returns trigger language plpgsql as $$
+declare n int;
+begin
+  if new.number is null then
+    perform pg_advisory_xact_lock(hashtext(new.tenant_id::text || tg_table_name));
+    execute format('select coalesce(max(substring(number from ''(\d+)$'')::int), 0) + 1 from public.%I where tenant_id = $1', tg_table_name) into n using new.tenant_id;
+    new.number := tg_argv[0] || '-' || to_char(now(), 'YY') || '-' || lpad(n::text, 3, '0');
+  end if;
+  return new;
+end $$;
+create trigger mat_orders_num before insert on public.mat_orders for each row execute function public.mat_number('BC');
+create trigger mat_sales_num  before insert on public.mat_sales  for each row execute function public.mat_number('VT');
+
+-- Garde : lignes et en-têtes modifiables seulement en brouillon (sauf fonctions internes)
+create function public.mat_guard() returns trigger language plpgsql as $$
+declare st text;
+begin
+  if current_setting('mat.internal', true) = '1' then return coalesce(new, old); end if;
+  if tg_table_name = 'mat_order_lines' then select status into st from public.mat_orders where id = coalesce(new.order_id, old.order_id);
+  elsif tg_table_name = 'mat_sale_lines' then select status into st from public.mat_sales where id = coalesce(new.sale_id, old.sale_id);
+  else st := old.status; end if;
+  if st is not null and st <> 'brouillon' then raise exception 'document verrouillé (statut %)', st; end if;
+  return coalesce(new, old);
+end $$;
+create trigger g1 before insert or update or delete on public.mat_order_lines for each row execute function public.mat_guard();
+create trigger g2 before insert or update or delete on public.mat_sale_lines  for each row execute function public.mat_guard();
+create trigger g3 before update or delete on public.mat_orders for each row execute function public.mat_guard();
+create trigger g4 before update or delete on public.mat_sales  for each row execute function public.mat_guard();
+
+-- Mouvement de stock unique : CMUP, stock >= réservé, alerte de seuil
+create function public.mat_post_movement(p_tenant uuid, p_product uuid, p_kind text, p_qty numeric, p_cost numeric,
+  p_ref_type text, p_ref_id uuid, p_project uuid, p_note text) returns numeric
+language plpgsql security definer set search_path = '' as $$
+declare pr public.mat_products; v_cost numeric; v_avg numeric; v_stock numeric;
+begin
+  select * into pr from public.mat_products where id = p_product and tenant_id = p_tenant for update;
+  if not found then raise exception 'produit introuvable'; end if;
+  v_stock := pr.stock_qty + p_qty;
+  if v_stock < 0 then raise exception 'stock insuffisant : % (disponible %)', pr.ref, pr.stock_qty; end if;
+  if v_stock < pr.reserved_qty then raise exception 'stock réservé : % (libre %)', pr.ref, pr.stock_qty - pr.reserved_qty; end if;
+  if p_kind = 'entree_achat' then
+    v_cost := p_cost;
+    v_avg := case when v_stock > 0 then round((pr.stock_qty * pr.avg_cost + p_qty * p_cost) / v_stock, 4) else p_cost end;
+  else v_cost := pr.avg_cost; v_avg := pr.avg_cost; end if;
+  update public.mat_products set stock_qty = v_stock, avg_cost = v_avg where id = p_product;
+  insert into public.mat_movements (tenant_id, product_id, kind, qty, unit_cost, stock_after, avg_cost_after, ref_type, ref_id, project_id, note)
+  values (p_tenant, p_product, p_kind, p_qty, v_cost, v_stock, v_avg, p_ref_type, p_ref_id, p_project, left(p_note, 300));
+  if pr.alert_threshold > 0 and v_stock <= pr.alert_threshold and pr.stock_qty > pr.alert_threshold then
+    insert into public.notifications (tenant_id, user_id, title, body, level, link, module_code)
+    select p_tenant, id, 'Stock critique', pr.ref || ' · ' || pr.name || ' : ' || v_stock || ' ' || pr.unit, 'alert', '#/m/materiaux', 'materiaux'
+    from public.profiles where tenant_id = p_tenant and active and role in ('owner','admin','manager');
+  end if;
+  return v_cost;
+end $$;
+
+-- Utilitaire : droit d'écriture module + document de l'appelant
+create function public.mat_need_write() returns uuid language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.has_module('materiaux', 'write') then raise exception 'droit insuffisant'; end if;
+  return public.auth_tenant();
+end $$;
+
+-- ===== Sauvegarde brouillons (security invoker : RLS) =====
+create function public.mat_save_order(p_order jsonb, p_lines jsonb) returns uuid language plpgsql as $$
+declare v_id uuid := nullif(p_order->>'id', '')::uuid;
+begin
+  if jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) not between 1 and 200 then raise exception 'lignes invalides'; end if;
+  if v_id is null then
+    insert into public.mat_orders (supplier_id, order_date, notes)
+    values ((p_order->>'supplier_id')::uuid, coalesce(nullif(p_order->>'order_date', '')::date, current_date), nullif(p_order->>'notes', '')) returning id into v_id;
+  else
+    update public.mat_orders set supplier_id = (p_order->>'supplier_id')::uuid, order_date = coalesce(nullif(p_order->>'order_date', '')::date, order_date),
+      notes = nullif(p_order->>'notes', '') where id = v_id;
+    if not found then raise exception 'commande introuvable'; end if;
+    delete from public.mat_order_lines where order_id = v_id;
+  end if;
+  insert into public.mat_order_lines (order_id, product_id, qty_ordered, unit_cost)
+  select v_id, (l->>'product_id')::uuid, (l->>'qty')::numeric, (l->>'unit_cost')::numeric from jsonb_array_elements(p_lines) l;
+  return v_id;
+end $$;
+
+create function public.mat_save_sale(p_sale jsonb, p_lines jsonb) returns uuid language plpgsql as $$
+declare v_id uuid := nullif(p_sale->>'id', '')::uuid; v_sub numeric;
+begin
+  if jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) not between 1 and 200 then raise exception 'lignes invalides'; end if;
+  select sum((l->>'qty')::numeric * (l->>'unit_price')::numeric) into v_sub from jsonb_array_elements(p_lines) l;
+  if coalesce((p_sale->>'discount')::numeric, 0) > v_sub then raise exception 'remise supérieure au total'; end if;
+  if v_id is null then
+    insert into public.mat_sales (customer_id, channel, tier, project_id, discount, delivery_address, notes)
+    values (nullif(p_sale->>'customer_id', '')::uuid, p_sale->>'channel', coalesce(p_sale->>'tier', 'detail'), nullif(p_sale->>'project_id', '')::uuid,
+      coalesce((p_sale->>'discount')::numeric, 0), nullif(p_sale->>'delivery_address', ''), nullif(p_sale->>'notes', '')) returning id into v_id;
+  else
+    update public.mat_sales set customer_id = nullif(p_sale->>'customer_id', '')::uuid, channel = p_sale->>'channel', tier = coalesce(p_sale->>'tier', 'detail'),
+      project_id = nullif(p_sale->>'project_id', '')::uuid, discount = coalesce((p_sale->>'discount')::numeric, 0),
+      delivery_address = nullif(p_sale->>'delivery_address', ''), notes = nullif(p_sale->>'notes', '') where id = v_id;
+    if not found then raise exception 'vente introuvable'; end if;
+    delete from public.mat_sale_lines where sale_id = v_id;
+  end if;
+  insert into public.mat_sale_lines (sale_id, product_id, qty, unit_price)
+  select v_id, (l->>'product_id')::uuid, (l->>'qty')::numeric, (l->>'unit_price')::numeric from jsonb_array_elements(p_lines) l;
+  return v_id;
+end $$;
+
+-- ===== Achats =====
+create function public.mat_confirm_order(p_id uuid) returns text language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.mat_need_write(); o public.mat_orders; v_total numeric; v_apr uuid; v_st text;
+begin
+  select * into o from public.mat_orders where id = p_id and tenant_id = t for update;
+  if not found or o.status <> 'brouillon' then raise exception 'commande non confirmable'; end if;
+  select coalesce(sum(qty_ordered * unit_cost), 0) into v_total from public.mat_order_lines where order_id = p_id;
+  if not exists (select 1 from public.mat_order_lines where order_id = p_id) then raise exception 'commande vide'; end if;
+  v_apr := public.request_approval('demande_achat', 'materiaux', 'mat_orders', p_id::text, 'Commande ' || o.number, v_total);
+  select status into v_st from public.approvals where id = v_apr;
+  perform set_config('mat.internal', '1', true);
+  update public.mat_orders set approval_id = v_apr, status = case when v_st = 'approved' then 'commande' else 'en_validation' end where id = p_id;
+  return case when v_st = 'approved' then 'commande' else 'en_validation' end;
+end $$;
+
+create function public.mat_cancel_order(p_id uuid) returns void language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.mat_need_write();
+begin
+  perform set_config('mat.internal', '1', true);
+  update public.mat_orders set status = 'annule' where id = p_id and tenant_id = t and status in ('brouillon','en_validation','commande')
+    and not exists (select 1 from public.mat_order_lines where order_id = p_id and qty_received > 0);
+  if not found then raise exception 'annulation impossible'; end if;
+  update public.approvals set status = 'cancelled' where tenant_id = t and entity = 'mat_orders' and entity_id = p_id::text and status = 'pending';
+end $$;
+
+create function public.mat_receive(p_order uuid, p_lines jsonb) returns text language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.mat_need_write(); o public.mat_orders; l jsonb; ol public.mat_order_lines; v_q numeric; v_st text; n int := 0;
+begin
+  select * into o from public.mat_orders where id = p_order and tenant_id = t for update;
+  if not found or o.status not in ('commande','recu_partiel') then raise exception 'réception impossible'; end if;
+  perform set_config('mat.internal', '1', true);
+  for l in select * from jsonb_array_elements(p_lines) loop
+    v_q := (l->>'qty')::numeric;
+    if v_q is null or v_q <= 0 then continue; end if;
+    select * into ol from public.mat_order_lines where id = (l->>'line_id')::uuid and order_id = p_order for update;
+    if not found then raise exception 'ligne inconnue'; end if;
+    if ol.qty_received + v_q > ol.qty_ordered then raise exception 'quantité reçue supérieure à la commande'; end if;
+    perform public.mat_post_movement(t, ol.product_id, 'entree_achat', v_q, ol.unit_cost, 'mat_orders', p_order, null, 'Réception ' || o.number);
+    update public.mat_order_lines set qty_received = qty_received + v_q where id = ol.id;
+    n := n + 1;
+  end loop;
+  if n = 0 then raise exception 'aucune quantité reçue'; end if;
+  v_st := case when exists (select 1 from public.mat_order_lines where order_id = p_order and qty_received < qty_ordered) then 'recu_partiel' else 'recu' end;
+  update public.mat_orders set status = v_st where id = p_order;
+  return v_st;
+end $$;
+
+-- ===== Ventes =====
+create function public.mat_reserve(p_sale uuid, p_dir int) returns void language plpgsql security definer set search_path = '' as $$
+declare l record; pr public.mat_products;
+begin
+  for l in select * from public.mat_sale_lines where sale_id = p_sale loop
+    select * into pr from public.mat_products where id = l.product_id for update;
+    if p_dir > 0 and l.qty > pr.stock_qty - pr.reserved_qty then raise exception 'stock insuffisant : % (libre %)', pr.ref, pr.stock_qty - pr.reserved_qty; end if;
+    update public.mat_products set reserved_qty = greatest(0, reserved_qty + p_dir * l.qty) where id = l.product_id;
+  end loop;
+end $$;
+
+create function public.mat_do_deliver(p_sale uuid, p_reserved boolean) returns void language plpgsql security definer set search_path = '' as $$
+declare s public.mat_sales; l record; v_cost numeric; v_bl text; n int; v_total numeric;
+begin
+  select * into s from public.mat_sales where id = p_sale for update;
+  perform set_config('mat.internal', '1', true);
+  if p_reserved then perform public.mat_reserve(p_sale, -1); end if;
+  for l in select * from public.mat_sale_lines where sale_id = p_sale loop
+    v_cost := public.mat_post_movement(s.tenant_id, l.product_id, case when s.channel = 'chantier_interne' then 'sortie_chantier' else 'sortie_vente' end,
+      -l.qty, 0, 'mat_sales', p_sale, s.project_id, 'Vente ' || s.number);
+    update public.mat_sale_lines set unit_cost = v_cost where id = l.id;
+  end loop;
+  perform pg_advisory_xact_lock(hashtext(s.tenant_id::text || 'bl'));
+  select coalesce(max(substring(delivery_number from '(\d+)$')::int), 0) + 1 into n from public.mat_sales where tenant_id = s.tenant_id;
+  v_bl := 'BL-' || to_char(now(), 'YY') || '-' || lpad(n::text, 3, '0');
+  update public.mat_sales set status = 'livre', delivered_at = now(), delivery_number = v_bl where id = p_sale;
+  if s.channel = 'chantier_interne' then
+    select round(coalesce(sum(qty * unit_price), 0) - s.discount) into v_total from public.mat_sale_lines where sale_id = p_sale;
+    if v_total > 0 then
+      insert into public.btp_expenses (tenant_id, project_id, category, label, supplier, amount, paid, created_by, source_sale_id)
+      values (s.tenant_id, s.project_id, 'materiaux', 'Matériaux ' || s.number || ' (interne)', 'Pôle matériaux', v_total, false, auth.uid(), p_sale);
+    end if;
+  end if;
+end $$;
+
+create function public.mat_do_confirm(p_sale uuid) returns text language plpgsql security definer set search_path = '' as $$
+declare s public.mat_sales;
+begin
+  select * into s from public.mat_sales where id = p_sale for update;
+  perform set_config('mat.internal', '1', true);
+  if s.channel = 'comptoir' then perform public.mat_do_deliver(p_sale, false); return 'livre'; end if;
+  perform public.mat_reserve(p_sale, 1);
+  update public.mat_sales set status = 'confirme' where id = p_sale;
+  return 'confirme';
+end $$;
+
+create function public.mat_confirm_sale(p_id uuid) returns text language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.mat_need_write(); s public.mat_sales; v_apr uuid; v_st text;
+begin
+  select * into s from public.mat_sales where id = p_id and tenant_id = t for update;
+  if not found or s.status <> 'brouillon' then raise exception 'vente non confirmable'; end if;
+  if not exists (select 1 from public.mat_sale_lines where sale_id = p_id) then raise exception 'vente vide'; end if;
+  if s.discount > 0 then
+    v_apr := public.request_approval('remise_commerciale', 'materiaux', 'mat_sales', p_id::text, 'Remise ' || s.number, s.discount);
+    select status into v_st from public.approvals where id = v_apr;
+    perform set_config('mat.internal', '1', true);
+    update public.mat_sales set approval_id = v_apr where id = p_id;
+    if v_st = 'pending' then update public.mat_sales set status = 'en_validation' where id = p_id; return 'en_validation'; end if;
+  end if;
+  return public.mat_do_confirm(p_id);
+end $$;
+
+create function public.mat_deliver_sale(p_id uuid) returns void language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.mat_need_write();
+begin
+  if not exists (select 1 from public.mat_sales where id = p_id and tenant_id = t and status = 'confirme') then raise exception 'livraison impossible'; end if;
+  perform public.mat_do_deliver(p_id, true);
+end $$;
+
+create function public.mat_cancel_sale(p_id uuid) returns void language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.mat_need_write(); s public.mat_sales;
+begin
+  select * into s from public.mat_sales where id = p_id and tenant_id = t for update;
+  if not found or s.status not in ('brouillon','en_validation','confirme') then raise exception 'annulation impossible'; end if;
+  perform set_config('mat.internal', '1', true);
+  if s.status = 'confirme' then perform public.mat_reserve(p_id, -1); end if;
+  update public.mat_sales set status = 'annule' where id = p_id;
+  update public.approvals set status = 'cancelled' where tenant_id = t and entity = 'mat_sales' and entity_id = p_id::text and status = 'pending';
+end $$;
+
+-- ===== Inventaire (ajustement soumis à validation) =====
+create function public.mat_apply_adjustment(p_id uuid) returns void language plpgsql security definer set search_path = '' as $$
+declare a public.mat_adjustments; pr public.mat_products; d numeric;
+begin
+  select * into a from public.mat_adjustments where id = p_id and status = 'pending' for update;
+  if not found then return; end if;
+  select * into pr from public.mat_products where id = a.product_id for update;
+  d := a.counted_qty - pr.stock_qty;
+  if d <> 0 then perform public.mat_post_movement(a.tenant_id, a.product_id, 'inventaire', d, 0, 'mat_adjustments', a.id, null, coalesce(a.note, 'Inventaire')); end if;
+  update public.mat_adjustments set status = 'applied' where id = p_id;
+end $$;
+
+create function public.mat_request_adjustment(p_product uuid, p_counted numeric, p_note text default null) returns text
+language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.mat_need_write(); pr public.mat_products; v_id uuid := gen_random_uuid(); v_apr uuid; v_st text;
+begin
+  select * into pr from public.mat_products where id = p_product and tenant_id = t;
+  if not found then raise exception 'produit introuvable'; end if;
+  if p_counted is null or p_counted < 0 then raise exception 'quantité invalide'; end if;
+  insert into public.mat_adjustments (id, tenant_id, product_id, counted_qty, note) values (v_id, t, p_product, p_counted, left(p_note, 300));
+  v_apr := public.request_approval('ajustement_stock', 'materiaux', 'mat_adjustments', v_id::text,
+    'Inventaire ' || pr.ref || ' : ' || pr.stock_qty || ' → ' || p_counted, round(abs(p_counted - pr.stock_qty) * pr.avg_cost));
+  update public.mat_adjustments set approval_id = v_apr where id = v_id;
+  select status into v_st from public.approvals where id = v_apr;
+  if v_st = 'approved' then perform public.mat_apply_adjustment(v_id); return 'applied'; end if;
+  return 'pending';
+end $$;
+
+-- ===== Réaction aux décisions de validation =====
+create function public.mat_on_approval() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.status = old.status or old.status <> 'pending' or new.module_code is distinct from 'materiaux' then return null; end if;
+  perform set_config('mat.internal', '1', true);
+  if new.entity = 'mat_orders' then
+    update public.mat_orders set status = case when new.status = 'approved' then 'commande' else 'brouillon' end
+      where id = new.entity_id::uuid and tenant_id = new.tenant_id and status = 'en_validation';
+  elsif new.entity = 'mat_sales' then
+    if new.status = 'approved' then
+      if exists (select 1 from public.mat_sales where id = new.entity_id::uuid and tenant_id = new.tenant_id and status = 'en_validation') then
+        perform public.mat_do_confirm(new.entity_id::uuid);
+      end if;
+    else update public.mat_sales set status = 'brouillon' where id = new.entity_id::uuid and tenant_id = new.tenant_id and status = 'en_validation'; end if;
+  elsif new.entity = 'mat_adjustments' then
+    if new.status = 'approved' then perform public.mat_apply_adjustment(new.entity_id::uuid);
+    else update public.mat_adjustments set status = 'rejected' where id = new.entity_id::uuid and tenant_id = new.tenant_id and status = 'pending'; end if;
+  end if;
+  return null;
+end $$;
+create trigger mat_on_approval after update of status on public.approvals for each row execute function public.mat_on_approval();
+
+-- ===== Vues =====
+create view public.mat_product_view with (security_invoker = true) as
+select p.*, p.stock_qty - p.reserved_qty as available, round(p.stock_qty * p.avg_cost) as stock_value,
+       (p.alert_threshold > 0 and p.stock_qty <= p.alert_threshold) as low
+from public.mat_products p;
+create view public.mat_order_summary with (security_invoker = true) as
+select o.*, coalesce(sum(l.qty_ordered * l.unit_cost), 0) as total from public.mat_orders o left join public.mat_order_lines l on l.order_id = o.id group by o.id;
+create view public.mat_sale_summary with (security_invoker = true) as
+select s.*, coalesce(sum(l.qty * l.unit_price), 0) - s.discount as total, coalesce(sum(l.qty * l.unit_cost), 0) as cost
+from public.mat_sales s left join public.mat_sale_lines l on l.sale_id = s.id group by s.id;
+
+-- Catalogue initial (§8.2)
+create function public.seed_materiaux_catalog(p_tenant uuid) returns void language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.mat_categories (tenant_id, name) select p_tenant, c from unnest(array['Tôles','Fer à béton','Ciment','Sable & gravier','Carreaux','Bois']) c on conflict do nothing;
+  insert into public.mat_products (tenant_id, ref, name, category_id, unit)
+  select p_tenant, v.r, v.n, (select id from public.mat_categories where tenant_id = p_tenant and name = v.c), v.u from (values
+    ('TOL-ALU','Tôle bac aluminium','Tôles','feuille'), ('TOL-BLE','Tôle bac bleu','Tôles','feuille'),
+    ('FER-06','Fer à béton 6 mm','Fer à béton','barre'), ('FER-08','Fer à béton 8 mm','Fer à béton','barre'), ('FER-10','Fer à béton 10 mm','Fer à béton','barre'),
+    ('FER-12','Fer à béton 12 mm','Fer à béton','barre'), ('FER-14','Fer à béton 14 mm','Fer à béton','barre'), ('FER-16','Fer à béton 16 mm','Fer à béton','barre'),
+    ('CIM-01','Ciment','Ciment','sac'), ('SAB-01','Sable','Sable & gravier','m3'), ('GRA-01','Gravier','Sable & gravier','m3'),
+    ('CAR-01','Carreaux','Carreaux','m2'), ('BOI-01','Bois','Bois','pièce')) v(r, n, c, u) on conflict do nothing;
+end $$;
+
+-- Audit + RLS
+create trigger audit_mat_products    after insert or update or delete on public.mat_products    for each row execute function public.audit_row('materiaux');
+create trigger audit_mat_orders      after insert or update or delete on public.mat_orders      for each row execute function public.audit_row('materiaux');
+create trigger audit_mat_sales       after insert or update or delete on public.mat_sales       for each row execute function public.audit_row('materiaux');
+create trigger audit_mat_adjustments after insert or update or delete on public.mat_adjustments for each row execute function public.audit_row('materiaux');
+
+do $$
+declare t text;
+begin
+  foreach t in array array['mat_categories','mat_products','mat_movements','mat_orders','mat_order_lines','mat_sales','mat_sale_lines','mat_adjustments'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('create policy %I on public.%I for select to authenticated using (tenant_id = public.auth_tenant() and public.has_module(''materiaux''))', t||'_s', t);
+    if t not in ('mat_movements','mat_adjustments') then
+      execute format('create policy %I on public.%I for insert to authenticated with check (tenant_id = public.auth_tenant() and public.has_module(''materiaux'',''write''))', t||'_i', t);
+      execute format('create policy %I on public.%I for update to authenticated using (tenant_id = public.auth_tenant() and public.has_module(''materiaux'',''write'')) with check (tenant_id = public.auth_tenant() and public.has_module(''materiaux'',''write''))', t||'_u', t);
+      execute format('create policy %I on public.%I for delete to authenticated using (tenant_id = public.auth_tenant() and public.has_module(''materiaux'',''write''))', t||'_d', t);
+    end if;
+    execute format('revoke all on public.%I from anon', t);
+  end loop;
+end $$;
+
+-- Colonnes gérées par le serveur : non modifiables par l'API
+revoke insert, update, delete on public.mat_movements, public.mat_adjustments from authenticated;
+revoke update on public.mat_products, public.mat_orders, public.mat_sales, public.mat_order_lines, public.mat_sale_lines from authenticated;
+revoke delete on public.mat_products, public.mat_categories from authenticated;
+grant update (ref, name, category_id, unit, sale_price, wholesale_price, alert_threshold, supplier_id, active) on public.mat_products to authenticated;
+grant update (supplier_id, order_date, notes) on public.mat_orders to authenticated;
+grant update (customer_id, channel, tier, project_id, discount, delivery_address, notes) on public.mat_sales to authenticated;
+revoke insert (avg_cost, stock_qty, reserved_qty) on public.mat_products from authenticated;
+revoke insert (status, approval_id, number) on public.mat_orders from authenticated;
+revoke insert (status, approval_id, number, delivery_number, delivered_at) on public.mat_sales from authenticated;
+revoke insert (qty_received) on public.mat_order_lines from authenticated;
+revoke insert (unit_cost) on public.mat_sale_lines from authenticated;
+grant select on public.mat_product_view, public.mat_order_summary, public.mat_sale_summary to authenticated;
+revoke all on public.mat_product_view, public.mat_order_summary, public.mat_sale_summary from anon;
+revoke truncate, references, trigger on all tables in schema public from anon, authenticated;
+
+revoke execute on all functions in schema public from public, anon;
+grant execute on function public.role_rank(text), public.has_any_module(text), public.has_module(text,text), public.auth_tenant(), public.auth_role(),
+  public.request_approval(text,text,text,text,text,numeric), public.decide_approval(uuid,boolean,text), public.cancel_approval(uuid), public.can_read_doc(text),
+  public.log_action(text,text,text,text,jsonb), public.set_my_name(text), public.btp_save_quote(jsonb,jsonb),
+  public.mat_save_order(jsonb,jsonb), public.mat_save_sale(jsonb,jsonb), public.mat_confirm_order(uuid), public.mat_cancel_order(uuid),
+  public.mat_receive(uuid,jsonb), public.mat_confirm_sale(uuid), public.mat_deliver_sale(uuid), public.mat_cancel_sale(uuid),
+  public.mat_request_adjustment(uuid,numeric,text) to authenticated;
+
+-- ===== 0005_compta.sql =====
+-- J4 : comptabilité SYSCOHADA, analytique, facturation, règlements, trésorerie, point d'extension e-facture
+-- Droits : lecture = rôle >= manager ; écriture = admin/owner (acct_can). À ajuster quand les profils du §15 seront définis.
+create function public.acct_can(need text default 'read') returns boolean language sql stable security definer set search_path = '' as $$
+  select public.auth_tenant() is not null and public.role_rank(public.auth_role()) >= case need when 'read' then 2 else 3 end $$;
+
+create table public.tenant_settings (
+  tenant_id uuid primary key default public.auth_tenant() references public.tenants(id) on delete cascade,
+  legal_name text check (length(legal_name) <= 160), tax_id text check (length(tax_id) <= 40), rccm text check (length(rccm) <= 40),
+  tax_regime text check (length(tax_regime) <= 60), address text check (length(address) <= 300), phone text check (length(phone) <= 40), email text check (length(email) <= 160),
+  vat_rate numeric(4,2) not null default 18 check (vat_rate between 0 and 30),
+  invoice_footer text check (length(invoice_footer) <= 500),
+  einvoice_enabled boolean not null default false, einvoice_provider text check (length(einvoice_provider) <= 60)
+);
+
+create table public.acct_accounts (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  number text not null check (number ~ '^[1-9][0-9]{1,7}$'),
+  label text not null check (length(label) between 2 and 160),
+  postable boolean not null default true, active boolean not null default true,
+  unique (tenant_id, number)
+);
+create table public.acct_journals (
+  tenant_id uuid not null references public.tenants(id) on delete cascade, code text not null check (code ~ '^[A-Z]{2,4}$'), label text not null,
+  primary key (tenant_id, code)
+);
+create table public.acct_years (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  label text not null check (label ~ '^[0-9]{4}$'), start_date date not null, end_date date not null,
+  closed boolean not null default false,
+  unique (tenant_id, label), check (end_date > start_date and end_date - start_date <= 400)
+);
+create table public.acct_counters (tenant_id uuid not null, key text not null, last int not null default 0, primary key (tenant_id, key));
+
+create table public.acct_cash_accounts (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  name text not null check (length(name) between 2 and 80),
+  kind text not null check (kind in ('caisse','banque','mobile_money')),
+  gl_account text not null, active boolean not null default true,
+  unique (tenant_id, name), unique (id, tenant_id),
+  foreign key (tenant_id, gl_account) references public.acct_accounts(tenant_id, number)
+);
+
+create table public.acct_entries (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  number text not null, journal_code text not null, year_id uuid not null references public.acct_years(id),
+  entry_date date not null, label text not null check (length(label) between 2 and 200), ref text check (length(ref) <= 60),
+  source_type text, source_id uuid, reversal_of uuid references public.acct_entries(id),
+  created_by uuid default auth.uid(), created_at timestamptz not null default now(),
+  unique (tenant_id, number), unique (id, tenant_id),
+  foreign key (tenant_id, journal_code) references public.acct_journals(tenant_id, code)
+);
+create unique index on public.acct_entries (reversal_of) where reversal_of is not null;
+create index on public.acct_entries (tenant_id, entry_date);
+create index on public.acct_entries (source_type, source_id);
+
+create table public.acct_lines (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null, entry_id uuid not null, line_no smallint not null,
+  account text not null,
+  debit numeric(15,0) not null default 0 check (debit >= 0), credit numeric(15,0) not null default 0 check (credit >= 0),
+  party_id uuid references public.parties(id),
+  pole text references public.modules(code), project_id uuid, asset text check (length(asset) <= 60), cost_center text check (length(cost_center) <= 60),
+  cash_account_id uuid, label text check (length(label) <= 200), reconciled_at date,
+  foreign key (entry_id, tenant_id) references public.acct_entries(id, tenant_id),
+  foreign key (tenant_id, account) references public.acct_accounts(tenant_id, number),
+  check ((debit > 0) <> (credit > 0)),
+  check (left(account, 1) not in ('6','7') or pole is not null)
+);
+create index on public.acct_lines (entry_id);
+create index on public.acct_lines (tenant_id, account);
+create index on public.acct_lines (cash_account_id) where cash_account_id is not null;
+create index on public.acct_lines (party_id) where party_id is not null;
+
+-- Intégrité : écritures équilibrées (différé), immuables
+create function public.acct_check_balance() returns trigger language plpgsql as $$
+declare d numeric; c numeric;
+begin
+  select sum(debit), sum(credit) into d, c from public.acct_lines where entry_id = new.entry_id;
+  if d is distinct from c or d is null then raise exception 'écriture déséquilibrée'; end if;
+  return null;
+end $$;
+create constraint trigger acct_bal after insert on public.acct_lines deferrable initially deferred for each row execute function public.acct_check_balance();
+
+create function public.acct_immutable() returns trigger language plpgsql as $$
+begin
+  if tg_table_name = 'acct_lines' and tg_op = 'UPDATE' and current_setting('acct.internal', true) = '1'
+     and (new.debit, new.credit, new.account, new.entry_id, new.party_id, new.pole, new.project_id) is not distinct from (old.debit, old.credit, old.account, old.entry_id, old.party_id, old.pole, old.project_id) then
+    return new;
+  end if;
+  raise exception 'écriture comptable immuable : utiliser la contre-passation';
+end $$;
+create trigger acct_entries_imm before update or delete on public.acct_entries for each row execute function public.acct_immutable();
+create trigger acct_lines_imm   before update or delete on public.acct_lines   for each row execute function public.acct_immutable();
+
+create function public.acct_next(p_tenant uuid, p_key text) returns int language sql security definer set search_path = '' as $$
+  insert into public.acct_counters (tenant_id, key, last) values (p_tenant, p_key, 1)
+  on conflict (tenant_id, key) do update set last = public.acct_counters.last + 1 returning last $$;
+
+-- Passage d'écriture (interne)
+create function public.acct_post(p_tenant uuid, p_journal text, p_date date, p_label text, p_ref text, p_stype text, p_sid uuid, p_lines jsonb, p_reversal uuid default null)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare y public.acct_years; v_id uuid := gen_random_uuid(); l jsonb; i int := 0; d numeric := 0; c numeric := 0; v_deb numeric; v_cre numeric; v_acc text;
+begin
+  select * into y from public.acct_years where tenant_id = p_tenant and p_date between start_date and end_date;
+  if not found then raise exception 'aucun exercice ouvert pour le %', p_date; end if;
+  if y.closed then raise exception 'exercice % clôturé', y.label; end if;
+  if jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) < 2 then raise exception 'écriture incomplète'; end if;
+  insert into public.acct_entries (id, tenant_id, number, journal_code, year_id, entry_date, label, ref, source_type, source_id, reversal_of)
+  values (v_id, p_tenant, p_journal || '-' || y.label || '-' || lpad(public.acct_next(p_tenant, 'E-' || p_journal || '-' || y.label)::text, 5, '0'),
+          p_journal, y.id, p_date, left(p_label, 200), left(p_ref, 60), p_stype, p_sid, p_reversal);
+  for l in select * from jsonb_array_elements(p_lines) loop
+    i := i + 1; v_acc := l->>'account'; v_deb := coalesce((l->>'debit')::numeric, 0); v_cre := coalesce((l->>'credit')::numeric, 0);
+    if not exists (select 1 from public.acct_accounts where tenant_id = p_tenant and number = v_acc and postable and active) then raise exception 'compte % invalide ou non imputable', v_acc; end if;
+    if left(v_acc, 2) in ('40', '41') and nullif(l->>'party_id', '') is null then raise exception 'tiers obligatoire sur le compte %', v_acc; end if;
+    insert into public.acct_lines (tenant_id, entry_id, line_no, account, debit, credit, party_id, pole, project_id, asset, cost_center, cash_account_id, label)
+    values (p_tenant, v_id, i, v_acc, v_deb, v_cre, nullif(l->>'party_id', '')::uuid, nullif(l->>'pole', ''), nullif(l->>'project_id', '')::uuid,
+            nullif(l->>'asset', ''), nullif(l->>'cost_center', ''), nullif(l->>'cash_account_id', '')::uuid, left(l->>'label', 200));
+    d := d + v_deb; c := c + v_cre;
+  end loop;
+  if d <> c or d = 0 then raise exception 'écriture déséquilibrée (débit % / crédit %)', d, c; end if;
+  return v_id;
+end $$;
+
+create function public.acct_manual_entry(p_journal text, p_date date, p_label text, p_ref text, p_lines jsonb) returns uuid
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.acct_can('write') then raise exception 'droit insuffisant'; end if;
+  if p_journal not in ('OD', 'AN') then raise exception 'saisie manuelle réservée aux journaux OD et AN'; end if;
+  return public.acct_post(public.auth_tenant(), p_journal, p_date, p_label, p_ref, null, null, p_lines);
+end $$;
+
+create function public.acct_reverse(p_entry uuid, p_date date, p_reason text) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare e public.acct_entries; v_lines jsonb;
+begin
+  if not public.acct_can('write') then raise exception 'droit insuffisant'; end if;
+  select * into e from public.acct_entries where id = p_entry and tenant_id = public.auth_tenant();
+  if not found then raise exception 'écriture introuvable'; end if;
+  if e.source_type is not null then raise exception 'écriture générée par un document : annuler le document (avoir / règlement)'; end if;
+  if e.reversal_of is not null then raise exception 'contre-passation non annulable'; end if;
+  select jsonb_agg(jsonb_build_object('account', account, 'debit', credit, 'credit', debit, 'party_id', party_id, 'pole', pole, 'project_id', project_id,
+    'asset', asset, 'cost_center', cost_center, 'cash_account_id', cash_account_id, 'label', label) order by line_no) into v_lines from public.acct_lines where entry_id = p_entry;
+  return public.acct_post(e.tenant_id, e.journal_code, p_date, 'Contre-passation ' || e.number || coalesce(' : ' || nullif(trim(p_reason), ''), ''), e.number, null, null, v_lines, p_entry);
+end $$;
+
+create function public.acct_open_year(p_label text, p_start date, p_end date) returns uuid language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.auth_tenant(); v_id uuid;
+begin
+  if not public.acct_can('write') then raise exception 'droit insuffisant'; end if;
+  if exists (select 1 from public.acct_years where tenant_id = t and daterange(start_date, end_date, '[]') && daterange(p_start, p_end, '[]')) then raise exception 'chevauchement d''exercice'; end if;
+  insert into public.acct_years (tenant_id, label, start_date, end_date) values (t, p_label, p_start, p_end) returning id into v_id;
+  return v_id;
+end $$;
+create function public.acct_set_year_closed(p_id uuid, p_closed boolean) returns void language plpgsql security definer set search_path = '' as $$
+declare y public.acct_years;
+begin
+  if p_closed and not public.acct_can('write') then raise exception 'droit insuffisant'; end if;
+  if not p_closed and public.auth_role() <> 'owner' then raise exception 'réouverture réservée à la direction'; end if;
+  select * into y from public.acct_years where id = p_id and tenant_id = public.auth_tenant() for update;
+  if not found then raise exception 'exercice introuvable'; end if;
+  if p_closed and exists (select 1 from public.acct_years where tenant_id = y.tenant_id and end_date < y.start_date and not closed) then raise exception 'clôturer d''abord l''exercice précédent'; end if;
+  update public.acct_years set closed = p_closed where id = p_id;
+  insert into public.audit_log (tenant_id, user_id, action, module_code, entity, entity_id) values (y.tenant_id, auth.uid(), case when p_closed then 'CLOSE_YEAR' else 'REOPEN_YEAR' end, null, 'acct_years', p_id::text);
+end $$;
+
+-- ===== Facturation client =====
+create table public.acct_invoices (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  doc_type text not null default 'facture' check (doc_type in ('facture','avoir')),
+  number text, party_id uuid references public.parties(id),
+  pole text references public.modules(code), project_id uuid,
+  invoice_date date not null default current_date, due_date date,
+  status text not null default 'brouillon' check (status in ('brouillon','emise','payee_partielle','payee','annulee')),
+  total_ht numeric(15,0), total_vat numeric(15,0), total_ttc numeric(15,0), paid numeric(15,0) not null default 0 check (paid >= 0),
+  original_id uuid references public.acct_invoices(id), source_sale_id uuid,
+  notes text check (length(notes) <= 1000), entry_id uuid,
+  einvoice_status text not null default 'non_applicable', einvoice_ref text,
+  issued_at timestamptz, created_by uuid default auth.uid(), created_at timestamptz not null default now(),
+  unique (tenant_id, number), unique (id, tenant_id), check (paid <= coalesce(total_ttc, paid))
+);
+create unique index on public.acct_invoices (source_sale_id) where source_sale_id is not null and doc_type = 'facture';
+create index on public.acct_invoices (tenant_id, status, due_date);
+create table public.acct_invoice_lines (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant(), invoice_id uuid not null,
+  designation text not null check (length(designation) between 1 and 300),
+  qty numeric(14,3) not null default 1 check (qty > 0), unit_price numeric(15,2) not null default 0,
+  vat_rate numeric(4,2) not null default 18 check (vat_rate between 0 and 30),
+  account_number text not null default '706',
+  foreign key (invoice_id, tenant_id) references public.acct_invoices(id, tenant_id) on delete cascade,
+  foreign key (tenant_id, account_number) references public.acct_accounts(tenant_id, number), check (left(account_number, 1) = '7')
+);
+create index on public.acct_invoice_lines (invoice_id);
+
+create table public.acct_einvoice_outbox (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  invoice_id uuid not null unique,
+  status text not null default 'pending' check (status in ('pending','sent','accepted','rejected','error')),
+  provider text, payload jsonb not null, response jsonb, attempts int not null default 0,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
+
+-- ===== Factures fournisseurs =====
+create table public.acct_bills (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant() references public.tenants(id) on delete cascade,
+  number text, supplier_id uuid not null references public.parties(id), supplier_ref text check (length(supplier_ref) <= 60),
+  pole text not null references public.modules(code), project_id uuid,
+  bill_date date not null default current_date, due_date date,
+  status text not null default 'brouillon' check (status in ('brouillon','comptabilisee','payee_partielle','payee','annulee')),
+  total_ht numeric(15,0), total_vat numeric(15,0), total_ttc numeric(15,0), paid numeric(15,0) not null default 0 check (paid >= 0),
+  notes text check (length(notes) <= 1000), entry_id uuid, created_by uuid default auth.uid(), created_at timestamptz not null default now(),
+  unique (tenant_id, number), unique (id, tenant_id), check (paid <= coalesce(total_ttc, paid))
+);
+create unique index on public.acct_bills (tenant_id, supplier_id, supplier_ref) where supplier_ref is not null;
+create table public.acct_bill_lines (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null default public.auth_tenant(), bill_id uuid not null,
+  designation text not null check (length(designation) between 1 and 300),
+  amount_ht numeric(15,0) not null check (amount_ht > 0), vat_rate numeric(4,2) not null default 18 check (vat_rate between 0 and 30),
+  account_number text not null default '601',
+  foreign key (bill_id, tenant_id) references public.acct_bills(id, tenant_id) on delete cascade,
+  foreign key (tenant_id, account_number) references public.acct_accounts(tenant_id, number), check (left(account_number, 1) in ('2','6'))
+);
+create index on public.acct_bill_lines (bill_id);
+
+-- ===== Règlements =====
+create table public.acct_payments (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  kind text not null check (kind in ('client','fournisseur')),
+  party_id uuid not null references public.parties(id), invoice_id uuid, bill_id uuid,
+  cash_account_id uuid not null, amount numeric(15,0) not null check (amount > 0), pay_date date not null,
+  method text not null check (method in ('especes','virement','cheque','mobile_money')), ref text check (length(ref) <= 60),
+  status text not null default 'enregistre' check (status in ('en_validation','enregistre','rejete')),
+  approval_id uuid, entry_id uuid, created_by uuid default auth.uid(), created_at timestamptz not null default now(),
+  foreign key (cash_account_id, tenant_id) references public.acct_cash_accounts(id, tenant_id)
+);
+create index on public.acct_payments (tenant_id, pay_date desc);
+
+-- Transferts analytiques internes (hors grand livre) — neutralisés en consolidation
+create table public.acct_internal_transfers (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  transfer_date date not null default current_date,
+  from_pole text not null references public.modules(code), to_pole text not null references public.modules(code), project_id uuid,
+  amount numeric(15,0) not null check (amount > 0), source_type text, source_id uuid, label text,
+  created_at timestamptz not null default now(), check (from_pole <> to_pole)
+);
+create unique index on public.acct_internal_transfers (source_type, source_id) where source_id is not null;
+
+-- Gardes (brouillon uniquement, sauf fonctions internes)
+create function public.acct_guard() returns trigger language plpgsql as $$
+declare st text;
+begin
+  if current_setting('acct.internal', true) = '1' then return coalesce(new, old); end if;
+  if tg_table_name = 'acct_invoice_lines' then select status into st from public.acct_invoices where id = coalesce(new.invoice_id, old.invoice_id);
+  elsif tg_table_name = 'acct_bill_lines' then select status into st from public.acct_bills where id = coalesce(new.bill_id, old.bill_id);
+  else st := old.status; end if;
+  if st is not null and st <> 'brouillon' then raise exception 'document verrouillé (statut %)', st; end if;
+  return coalesce(new, old);
+end $$;
+create trigger g1 before insert or update or delete on public.acct_invoice_lines for each row execute function public.acct_guard();
+create trigger g2 before insert or update or delete on public.acct_bill_lines    for each row execute function public.acct_guard();
+create trigger g3 before update or delete on public.acct_invoices for each row execute function public.acct_guard();
+create trigger g4 before update or delete on public.acct_bills    for each row execute function public.acct_guard();
+
+-- Brouillons (security invoker => RLS)
+create function public.acct_save_invoice(p_inv jsonb, p_lines jsonb) returns uuid language plpgsql as $$
+declare v_id uuid := nullif(p_inv->>'id', '')::uuid;
+begin
+  if jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) not between 1 and 200 then raise exception 'lignes invalides'; end if;
+  if v_id is null then
+    insert into public.acct_invoices (party_id, pole, project_id, invoice_date, due_date, notes)
+    values ((p_inv->>'party_id')::uuid, p_inv->>'pole', nullif(p_inv->>'project_id', '')::uuid, coalesce(nullif(p_inv->>'invoice_date', '')::date, current_date),
+            nullif(p_inv->>'due_date', '')::date, nullif(p_inv->>'notes', '')) returning id into v_id;
+  else
+    update public.acct_invoices set party_id = (p_inv->>'party_id')::uuid, pole = p_inv->>'pole', project_id = nullif(p_inv->>'project_id', '')::uuid,
+      invoice_date = coalesce(nullif(p_inv->>'invoice_date', '')::date, invoice_date), due_date = nullif(p_inv->>'due_date', '')::date, notes = nullif(p_inv->>'notes', '') where id = v_id;
+    if not found then raise exception 'facture introuvable'; end if;
+    delete from public.acct_invoice_lines where invoice_id = v_id;
+  end if;
+  insert into public.acct_invoice_lines (invoice_id, designation, qty, unit_price, vat_rate, account_number)
+  select v_id, l->>'designation', (l->>'qty')::numeric, (l->>'unit_price')::numeric, (l->>'vat_rate')::numeric, l->>'account_number' from jsonb_array_elements(p_lines) l;
+  return v_id;
+end $$;
+
+create function public.acct_save_bill(p_bill jsonb, p_lines jsonb) returns uuid language plpgsql as $$
+declare v_id uuid := nullif(p_bill->>'id', '')::uuid;
+begin
+  if jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) not between 1 and 200 then raise exception 'lignes invalides'; end if;
+  if v_id is null then
+    insert into public.acct_bills (supplier_id, supplier_ref, pole, project_id, bill_date, due_date, notes)
+    values ((p_bill->>'supplier_id')::uuid, nullif(p_bill->>'supplier_ref', ''), p_bill->>'pole', nullif(p_bill->>'project_id', '')::uuid,
+            coalesce(nullif(p_bill->>'bill_date', '')::date, current_date), nullif(p_bill->>'due_date', '')::date, nullif(p_bill->>'notes', '')) returning id into v_id;
+  else
+    update public.acct_bills set supplier_id = (p_bill->>'supplier_id')::uuid, supplier_ref = nullif(p_bill->>'supplier_ref', ''), pole = p_bill->>'pole',
+      project_id = nullif(p_bill->>'project_id', '')::uuid, bill_date = coalesce(nullif(p_bill->>'bill_date', '')::date, bill_date), due_date = nullif(p_bill->>'due_date', '')::date,
+      notes = nullif(p_bill->>'notes', '') where id = v_id;
+    if not found then raise exception 'facture introuvable'; end if;
+    delete from public.acct_bill_lines where bill_id = v_id;
+  end if;
+  insert into public.acct_bill_lines (bill_id, designation, amount_ht, vat_rate, account_number)
+  select v_id, l->>'designation', (l->>'amount_ht')::numeric, (l->>'vat_rate')::numeric, l->>'account_number' from jsonb_array_elements(p_lines) l;
+  return v_id;
+end $$;
+
+-- Payload e-facture neutre (point d'extension)
+create function public.acct_einvoice_payload(p_id uuid) returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('schema', 'odef.einvoice.v1', 'type', i.doc_type, 'number', i.number, 'date', i.invoice_date, 'due_date', i.due_date, 'currency', 'XOF',
+    'seller', jsonb_build_object('name', s.legal_name, 'tax_id', s.tax_id, 'rccm', s.rccm, 'address', s.address),
+    'buyer', jsonb_build_object('name', p.name, 'tax_id', p.tax_id, 'address', p.address),
+    'lines', (select coalesce(jsonb_agg(jsonb_build_object('designation', l.designation, 'qty', l.qty, 'unit_price', l.unit_price, 'vat_rate', l.vat_rate) order by l.id), '[]')
+              from public.acct_invoice_lines l where l.invoice_id = i.id),
+    'totals', jsonb_build_object('ht', i.total_ht, 'vat', i.total_vat, 'ttc', i.total_ttc), 'original_number', (select number from public.acct_invoices o where o.id = i.original_id))
+  from public.acct_invoices i left join public.tenant_settings s on s.tenant_id = i.tenant_id left join public.parties p on p.id = i.party_id
+  where i.id = p_id and i.tenant_id = public.auth_tenant() $$;
+
+create function public.acct_issue_invoice(p_id uuid) returns text language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.auth_tenant(); inv public.acct_invoices; r record; o public.acct_invoices; v_lines jsonb := '[]'; v_ht numeric := 0; v_vat numeric := 0; v_ttc numeric;
+  v_sign int; v_yr text; v_num text; v_entry uuid; v_n int;
+begin
+  if not public.acct_can('write') then raise exception 'droit insuffisant'; end if;
+  select * into inv from public.acct_invoices where id = p_id and tenant_id = t for update;
+  if not found or inv.status <> 'brouillon' then raise exception 'facture non émettable'; end if;
+  if inv.party_id is null or inv.pole is null then raise exception 'client et pôle obligatoires'; end if;
+  if not exists (select 1 from public.acct_invoice_lines where invoice_id = p_id) then raise exception 'facture vide'; end if;
+  v_sign := case when inv.doc_type = 'avoir' then -1 else 1 end;
+  for r in select account_number a, sum(round(qty * unit_price)) amt from public.acct_invoice_lines where invoice_id = p_id group by 1 having sum(round(qty * unit_price)) <> 0 loop
+    v_ht := v_ht + r.amt;
+    v_lines := v_lines || jsonb_build_object('account', r.a, 'pole', inv.pole, 'project_id', inv.project_id,
+      case when r.amt * v_sign > 0 then 'credit' else 'debit' end, abs(r.amt), 'label', inv.doc_type);
+  end loop;
+  for r in select vat_rate vr, sum(round(qty * unit_price)) base from public.acct_invoice_lines where invoice_id = p_id group by 1 loop
+    v_n := round(r.base * r.vr / 100); v_vat := v_vat + v_n;
+    if v_n <> 0 then v_lines := v_lines || jsonb_build_object('account', '443', case when v_n * v_sign > 0 then 'credit' else 'debit' end, abs(v_n), 'label', 'TVA facturée'); end if;
+  end loop;
+  v_ttc := v_ht + v_vat;
+  if v_ttc <= 0 then raise exception 'total TTC doit être positif'; end if;
+  v_lines := v_lines || jsonb_build_object('account', '411', case when v_sign > 0 then 'debit' else 'credit' end, v_ttc, 'party_id', inv.party_id, 'pole', inv.pole, 'project_id', inv.project_id);
+  if inv.doc_type = 'avoir' then
+    select * into o from public.acct_invoices where id = inv.original_id and tenant_id = t for update;
+    if not found or o.status not in ('emise','payee_partielle') or v_ttc > o.total_ttc - o.paid then raise exception 'avoir supérieur au solde de la facture d''origine'; end if;
+  end if;
+  v_yr := to_char(inv.invoice_date, 'YYYY');
+  v_num := case when inv.doc_type = 'avoir' then 'AV' else 'FA' end || '-' || v_yr || '-' || lpad(public.acct_next(t, 'I-' || inv.doc_type || '-' || v_yr)::text, 5, '0');
+  v_entry := public.acct_post(t, 'VE', inv.invoice_date, (case when inv.doc_type = 'avoir' then 'Avoir ' else 'Facture ' end) || v_num, v_num, 'invoice', p_id, v_lines);
+  perform set_config('acct.internal', '1', true);
+  update public.acct_invoices set number = v_num, total_ht = v_ht, total_vat = v_vat, total_ttc = v_ttc, entry_id = v_entry, issued_at = now(),
+    due_date = coalesce(due_date, invoice_date + 30),
+    status = case when inv.doc_type = 'avoir' then 'payee' else 'emise' end, paid = case when inv.doc_type = 'avoir' then v_ttc else 0 end where id = p_id;
+  if inv.doc_type = 'avoir' then
+    update public.acct_invoices set paid = paid + v_ttc, status = case when paid + v_ttc >= total_ttc then 'payee' else 'payee_partielle' end where id = inv.original_id;
+  end if;
+  if exists (select 1 from public.tenant_settings where tenant_id = t and einvoice_enabled) then
+    update public.acct_invoices set einvoice_status = 'pending' where id = p_id;
+    insert into public.acct_einvoice_outbox (tenant_id, invoice_id, provider, payload)
+    values (t, p_id, (select einvoice_provider from public.tenant_settings where tenant_id = t), public.acct_einvoice_payload(p_id));
+  end if;
+  return v_num;
+end $$;
+
+create function public.acct_credit_note(p_invoice uuid) returns uuid language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.auth_tenant(); o public.acct_invoices; v_id uuid := gen_random_uuid();
+begin
+  if not public.acct_can('write') then raise exception 'droit insuffisant'; end if;
+  select * into o from public.acct_invoices where id = p_invoice and tenant_id = t and doc_type = 'facture' and status in ('emise','payee_partielle');
+  if not found then raise exception 'avoir impossible sur cette facture'; end if;
+  perform set_config('acct.internal', '1', true);
+  insert into public.acct_invoices (id, tenant_id, doc_type, party_id, pole, project_id, invoice_date, original_id, notes)
+  values (v_id, t, 'avoir', o.party_id, o.pole, o.project_id, current_date, o.id, 'Avoir sur ' || o.number);
+  insert into public.acct_invoice_lines (tenant_id, invoice_id, designation, qty, unit_price, vat_rate, account_number)
+  select t, v_id, designation, qty, unit_price, vat_rate, account_number from public.acct_invoice_lines where invoice_id = p_invoice;
+  return v_id;
+end $$;
+
+create function public.acct_invoice_from_sale(p_sale uuid) returns uuid language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.auth_tenant(); s public.mat_sales; v_id uuid := gen_random_uuid(); v_vat numeric;
+begin
+  if not public.acct_can('write') then raise exception 'droit insuffisant'; end if;
+  select * into s from public.mat_sales where id = p_sale and tenant_id = t and status = 'livre';
+  if not found then raise exception 'vente non livrée'; end if;
+  if s.channel = 'chantier_interne' then raise exception 'vente interne : pas de facture (transfert analytique)'; end if;
+  if s.customer_id is null then raise exception 'client obligatoire pour facturer'; end if;
+  select coalesce(vat_rate, 18) into v_vat from public.tenant_settings where tenant_id = t;
+  perform set_config('acct.internal', '1', true);
+  insert into public.acct_invoices (id, tenant_id, party_id, pole, invoice_date, source_sale_id, notes) values (v_id, t, s.customer_id, 'materiaux', current_date, p_sale, 'Vente ' || s.number || ' / ' || coalesce(s.delivery_number, ''));
+  insert into public.acct_invoice_lines (tenant_id, invoice_id, designation, qty, unit_price, vat_rate, account_number)
+  select t, v_id, p.name, l.qty, l.unit_price, coalesce(v_vat, 18), '701' from public.mat_sale_lines l join public.mat_products p on p.id = l.product_id where l.sale_id = p_sale;
+  if s.discount > 0 then insert into public.acct_invoice_lines (tenant_id, invoice_id, designation, qty, unit_price, vat_rate, account_number) values (t, v_id, 'Remise commerciale', 1, -s.discount, coalesce(v_vat, 18), '701'); end if;
+  return v_id;
+end $$;
+
+create function public.acct_post_bill(p_id uuid) returns text language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.auth_tenant(); b public.acct_bills; r record; v_lines jsonb := '[]'; v_ht numeric := 0; v_vat numeric := 0; v_n numeric; v_num text; v_entry uuid; v_yr text;
+begin
+  if not public.acct_can('write') then raise exception 'droit insuffisant'; end if;
+  select * into b from public.acct_bills where id = p_id and tenant_id = t for update;
+  if not found or b.status <> 'brouillon' then raise exception 'facture non comptabilisable'; end if;
+  for r in select account_number a, sum(amount_ht) amt from public.acct_bill_lines where bill_id = p_id group by 1 loop
+    v_ht := v_ht + r.amt; v_lines := v_lines || jsonb_build_object('account', r.a, 'debit', r.amt, 'pole', b.pole, 'project_id', b.project_id);
+  end loop;
+  if v_ht = 0 then raise exception 'facture vide'; end if;
+  for r in select vat_rate vr, sum(amount_ht) base from public.acct_bill_lines where bill_id = p_id group by 1 loop
+    v_n := round(r.base * r.vr / 100); v_vat := v_vat + v_n;
+    if v_n > 0 then v_lines := v_lines || jsonb_build_object('account', '4452', 'debit', v_n, 'label', 'TVA récupérable sur achats'); end if;
+  end loop;
+  v_lines := v_lines || jsonb_build_object('account', '401', 'credit', v_ht + v_vat, 'party_id', b.supplier_id);
+  v_yr := to_char(b.bill_date, 'YYYY');
+  v_num := 'AF-' || v_yr || '-' || lpad(public.acct_next(t, 'B-' || v_yr)::text, 5, '0');
+  v_entry := public.acct_post(t, 'AC', b.bill_date, 'Facture fournisseur ' || coalesce(b.supplier_ref, v_num), coalesce(b.supplier_ref, v_num), 'bill', p_id, v_lines);
+  perform set_config('acct.internal', '1', true);
+  update public.acct_bills set number = v_num, total_ht = v_ht, total_vat = v_vat, total_ttc = v_ht + v_vat, entry_id = v_entry, status = 'comptabilisee', due_date = coalesce(due_date, bill_date + 30) where id = p_id;
+  return v_num;
+end $$;
+
+-- Règlements
+create function public.acct_finalize_payment(p_id uuid) returns void language plpgsql security definer set search_path = '' as $$
+declare p public.acct_payments; c public.acct_cash_accounts; v_lines jsonb; v_entry uuid; v_ttc numeric; v_paid numeric;
+begin
+  select * into p from public.acct_payments where id = p_id and status in ('en_validation', 'enregistre') and entry_id is null for update;
+  if not found then return; end if;
+  select * into c from public.acct_cash_accounts where id = p.cash_account_id;
+  perform set_config('acct.internal', '1', true);
+  if p.kind = 'client' then
+    v_lines := jsonb_build_array(jsonb_build_object('account', c.gl_account, 'debit', p.amount, 'cash_account_id', c.id),
+                                 jsonb_build_object('account', case when p.invoice_id is null then '419' else '411' end, 'credit', p.amount, 'party_id', p.party_id));
+    if p.invoice_id is not null then
+      select total_ttc, paid into v_ttc, v_paid from public.acct_invoices where id = p.invoice_id for update;
+      if p.amount > v_ttc - v_paid then raise exception 'règlement supérieur au solde de la facture'; end if;
+      update public.acct_invoices set paid = paid + p.amount, status = case when paid + p.amount >= total_ttc then 'payee' else 'payee_partielle' end where id = p.invoice_id;
+    end if;
+  else
+    v_lines := jsonb_build_array(jsonb_build_object('account', case when p.bill_id is null then '409' else '401' end, 'debit', p.amount, 'party_id', p.party_id),
+                                 jsonb_build_object('account', c.gl_account, 'credit', p.amount, 'cash_account_id', c.id));
+    if p.bill_id is not null then
+      select total_ttc, paid into v_ttc, v_paid from public.acct_bills where id = p.bill_id for update;
+      if p.amount > v_ttc - v_paid then raise exception 'règlement supérieur au solde de la facture'; end if;
+      update public.acct_bills set paid = paid + p.amount, status = case when paid + p.amount >= total_ttc then 'payee' else 'payee_partielle' end where id = p.bill_id;
+    end if;
+  end if;
+  v_entry := public.acct_post(p.tenant_id, case when c.kind = 'caisse' then 'CA' else 'BQ' end, p.pay_date,
+    (case when p.kind = 'client' then 'Encaissement ' else 'Paiement ' end) || coalesce(p.ref, p.method), p.ref, 'payment', p.id, v_lines);
+  update public.acct_payments set entry_id = v_entry, status = 'enregistre' where id = p_id;
+end $$;
+
+create function public.acct_record_payment(p_kind text, p_party uuid, p_invoice uuid, p_bill uuid, p_cash uuid, p_amount numeric, p_date date, p_method text, p_ref text)
+returns text language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.auth_tenant(); v_id uuid := gen_random_uuid(); v_apr uuid; v_st text; v_party uuid := p_party; v_out numeric;
+begin
+  if not public.acct_can('write') then raise exception 'droit insuffisant'; end if;
+  if not exists (select 1 from public.acct_cash_accounts where id = p_cash and tenant_id = t and active) then raise exception 'compte de trésorerie invalide'; end if;
+  if p_kind = 'client' and p_invoice is not null then
+    select party_id, total_ttc - paid into v_party, v_out from public.acct_invoices where id = p_invoice and tenant_id = t and doc_type = 'facture' and status in ('emise', 'payee_partielle');
+    if v_party is null then raise exception 'facture non réglable'; end if;
+  elsif p_kind = 'fournisseur' and p_bill is not null then
+    select supplier_id, total_ttc - paid into v_party, v_out from public.acct_bills where id = p_bill and tenant_id = t and status in ('comptabilisee', 'payee_partielle');
+    if v_party is null then raise exception 'facture non réglable'; end if;
+  end if;
+  if v_out is not null and p_amount > v_out then raise exception 'montant supérieur au solde (%)', v_out; end if;
+  if v_party is null or not exists (select 1 from public.parties where id = v_party and tenant_id = t) then raise exception 'tiers invalide'; end if;
+  insert into public.acct_payments (id, tenant_id, kind, party_id, invoice_id, bill_id, cash_account_id, amount, pay_date, method, ref, status)
+  values (v_id, t, p_kind, v_party, case when p_kind = 'client' then p_invoice end, case when p_kind = 'fournisseur' then p_bill end, p_cash, p_amount, p_date, p_method, left(p_ref, 60), 'en_validation');
+  if p_kind = 'fournisseur' then
+    v_apr := public.request_approval('paiement_fournisseur', null, 'acct_payments', v_id::text, 'Paiement fournisseur ' || coalesce(p_ref, ''), p_amount);
+    perform set_config('acct.internal', '1', true);
+    update public.acct_payments set approval_id = v_apr where id = v_id;
+    select status into v_st from public.approvals where id = v_apr;
+    if v_st <> 'approved' then return 'en_validation'; end if;
+  end if;
+  perform public.acct_finalize_payment(v_id);
+  return 'enregistre';
+end $$;
+
+create function public.acct_on_approval() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.status = old.status or old.status <> 'pending' or new.entity is distinct from 'acct_payments' then return null; end if;
+  perform set_config('acct.internal', '1', true);
+  if new.status = 'approved' then perform public.acct_finalize_payment(new.entity_id::uuid);
+  else update public.acct_payments set status = 'rejete' where id = new.entity_id::uuid and tenant_id = new.tenant_id and status = 'en_validation'; end if;
+  return null;
+end $$;
+create trigger acct_on_approval after update of status on public.approvals for each row execute function public.acct_on_approval();
+
+-- Trésorerie : opérations diverses, transferts, pointage
+create function public.acct_cash_operation(p_kind text, p_cash uuid, p_amount numeric, p_date date, p_label text, p_account text, p_pole text, p_project uuid, p_party uuid)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.auth_tenant(); c public.acct_cash_accounts; v_lines jsonb;
+begin
+  if not public.acct_can('write') then raise exception 'droit insuffisant'; end if;
+  select * into c from public.acct_cash_accounts where id = p_cash and tenant_id = t and active;
+  if not found then raise exception 'compte de trésorerie invalide'; end if;
+  if p_kind not in ('encaissement', 'decaissement') or p_amount is null or p_amount <= 0 then raise exception 'opération invalide'; end if;
+  v_lines := jsonb_build_array(
+    jsonb_build_object('account', c.gl_account, case when p_kind = 'encaissement' then 'debit' else 'credit' end, p_amount, 'cash_account_id', c.id),
+    jsonb_build_object('account', p_account, case when p_kind = 'encaissement' then 'credit' else 'debit' end, p_amount, 'pole', p_pole, 'project_id', p_project, 'party_id', p_party));
+  return public.acct_post(t, case when c.kind = 'caisse' then 'CA' else 'BQ' end, p_date, p_label, null, null, null, v_lines);
+end $$;
+
+create function public.acct_cash_transfer(p_from uuid, p_to uuid, p_amount numeric, p_date date, p_label text) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare t uuid := public.auth_tenant(); a public.acct_cash_accounts; b public.acct_cash_accounts;
+begin
+  if not public.acct_can('write') then raise exception 'droit insuffisant'; end if;
+  select * into a from public.acct_cash_accounts where id = p_from and tenant_id = t and active;
+  select * into b from public.acct_cash_accounts where id = p_to and tenant_id = t and active;
+  if a.id is null or b.id is null or a.id = b.id or p_amount is null or p_amount <= 0 then raise exception 'transfert invalide'; end if;
+  return public.acct_post(t, 'OD', p_date, coalesce(nullif(p_label, ''), 'Virement interne ' || a.name || ' → ' || b.name), null, null, null, jsonb_build_array(
+    jsonb_build_object('account', '585', 'debit', p_amount), jsonb_build_object('account', a.gl_account, 'credit', p_amount, 'cash_account_id', a.id),
+    jsonb_build_object('account', b.gl_account, 'debit', p_amount, 'cash_account_id', b.id), jsonb_build_object('account', '585', 'credit', p_amount)));
+end $$;
+
+create function public.acct_reconcile(p_lines uuid[], p_date date) returns int language plpgsql security definer set search_path = '' as $$
+declare n int;
+begin
+  if not public.acct_can('write') then raise exception 'droit insuffisant'; end if;
+  perform set_config('acct.internal', '1', true);
+  update public.acct_lines set reconciled_at = p_date where id = any(p_lines) and tenant_id = public.auth_tenant() and cash_account_id is not null
+    and exists (select 1 from public.acct_cash_accounts c where c.id = cash_account_id and c.kind <> 'caisse');
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- Rapports (security invoker)
+create function public.acct_balance(p_from date, p_to date) returns table (account text, label text, debit numeric, credit numeric)
+language sql stable as $$
+  select l.account, a.label, sum(l.debit), sum(l.credit) from public.acct_lines l
+  join public.acct_entries e on e.id = l.entry_id join public.acct_accounts a on a.tenant_id = l.tenant_id and a.number = l.account
+  where e.entry_date between p_from and p_to group by l.account, a.label order by l.account $$;
+
+create function public.acct_pole_result(p_from date, p_to date) returns table (pole text, produits numeric, charges numeric, resultat numeric, interne_produits numeric, interne_charges numeric)
+language sql stable as $$
+  with ext as (
+    select l.pole, sum(case when left(l.account,1) = '7' then l.credit - l.debit else 0 end) p, sum(case when left(l.account,1) = '6' then l.debit - l.credit else 0 end) c
+    from public.acct_lines l join public.acct_entries e on e.id = l.entry_id where e.entry_date between p_from and p_to and l.pole is not null group by l.pole),
+  inn as (select from_pole pole, amount ip, 0::numeric ic from public.acct_internal_transfers where transfer_date between p_from and p_to
+          union all select to_pole, 0, amount from public.acct_internal_transfers where transfer_date between p_from and p_to),
+  innagg as (select pole, sum(ip) ip, sum(ic) ic from inn group by pole)
+  select m.code, coalesce(ext.p, 0), coalesce(ext.c, 0), coalesce(ext.p, 0) - coalesce(ext.c, 0), coalesce(innagg.ip, 0), coalesce(innagg.ic, 0)
+  from public.modules m left join ext on ext.pole = m.code left join innagg on innagg.pole = m.code order by m.sort $$;
+
+create function public.acct_forecast(p_weeks int default 8) returns table (week_start date, inflow numeric, outflow numeric)
+language sql stable as $$
+  with w as (select (date_trunc('week', current_date)::date + 7 * g) as ws from generate_series(0, greatest(p_weeks, 1) - 1) g),
+  inflow as (select greatest(coalesce(due_date, invoice_date), date_trunc('week', current_date)::date) d, total_ttc - paid amt from public.acct_invoices where doc_type = 'facture' and status in ('emise','payee_partielle')),
+  outflow as (select greatest(coalesce(due_date, bill_date), date_trunc('week', current_date)::date) d, total_ttc - paid amt from public.acct_bills where status in ('comptabilisee','payee_partielle'))
+  select w.ws, coalesce((select sum(amt) from inflow where d >= w.ws and d < w.ws + 7), 0), coalesce((select sum(amt) from outflow where d >= w.ws and d < w.ws + 7), 0) from w order by w.ws $$;
+
+create view public.acct_cash_balance with (security_invoker = true) as
+select c.*, coalesce(sum(l.debit - l.credit), 0) as balance from public.acct_cash_accounts c left join public.acct_lines l on l.cash_account_id = c.id group by c.id;
+create view public.acct_invoice_summary with (security_invoker = true) as
+select i.*, coalesce(i.total_ttc, (select round(sum(round(l.qty * l.unit_price) * (1 + l.vat_rate / 100))) from public.acct_invoice_lines l where l.invoice_id = i.id)) as ttc_preview
+from public.acct_invoices i;
+
+-- Mise à jour 0004 : vente interne => transfert analytique (hors grand livre)
+create or replace function public.mat_do_deliver(p_sale uuid, p_reserved boolean) returns void language plpgsql security definer set search_path = '' as $$
+declare s public.mat_sales; l record; v_cost numeric; v_bl text; n int; v_total numeric;
+begin
+  select * into s from public.mat_sales where id = p_sale for update;
+  perform set_config('mat.internal', '1', true);
+  if p_reserved then perform public.mat_reserve(p_sale, -1); end if;
+  for l in select * from public.mat_sale_lines where sale_id = p_sale loop
+    v_cost := public.mat_post_movement(s.tenant_id, l.product_id, case when s.channel = 'chantier_interne' then 'sortie_chantier' else 'sortie_vente' end,
+      -l.qty, 0, 'mat_sales', p_sale, s.project_id, 'Vente ' || s.number);
+    update public.mat_sale_lines set unit_cost = v_cost where id = l.id;
+  end loop;
+  perform pg_advisory_xact_lock(hashtext(s.tenant_id::text || 'bl'));
+  select coalesce(max(substring(delivery_number from '(\d+)$')::int), 0) + 1 into n from public.mat_sales where tenant_id = s.tenant_id;
+  v_bl := 'BL-' || to_char(now(), 'YY') || '-' || lpad(n::text, 3, '0');
+  update public.mat_sales set status = 'livre', delivered_at = now(), delivery_number = v_bl where id = p_sale;
+  if s.channel = 'chantier_interne' then
+    select round(coalesce(sum(qty * unit_price), 0) - s.discount) into v_total from public.mat_sale_lines where sale_id = p_sale;
+    if v_total > 0 then
+      insert into public.btp_expenses (tenant_id, project_id, category, label, supplier, amount, paid, created_by, source_sale_id)
+      values (s.tenant_id, s.project_id, 'materiaux', 'Matériaux ' || s.number || ' (interne)', 'Pôle matériaux', v_total, false, auth.uid(), p_sale);
+      insert into public.acct_internal_transfers (tenant_id, from_pole, to_pole, project_id, amount, source_type, source_id, label)
+      values (s.tenant_id, 'materiaux', 'btp', s.project_id, v_total, 'mat_sales', p_sale, 'Vente interne ' || s.number);
+    end if;
+  end if;
+end $$;
+
+
+-- ===== Plan comptable SYSCOHADA révisé — socle initial, À VALIDER par l'expert-comptable =====
+create function public.seed_compta(p_tenant uuid) returns void language plpgsql security definer set search_path = '' as $$
+declare v_y int := extract(year from current_date);
+begin
+  insert into public.acct_accounts (tenant_id, number, label, postable)
+  select p_tenant, n, l, true from (values
+    ('101','Capital social'),('111','Réserve légale'),('118','Autres réserves'),('121','Report à nouveau créditeur'),('129','Report à nouveau débiteur'),
+    ('131','Résultat net de l''exercice : bénéfice'),('139','Résultat net de l''exercice : perte'),('162','Emprunts auprès des établissements de crédit'),
+    ('22','Terrains'),('23','Bâtiments, installations techniques et agencements'),('241','Matériel et outillage industriel et commercial'),
+    ('244','Matériel et mobilier'),('245','Matériel de transport'),('28','Amortissements des immobilisations'),
+    ('311','Marchandises'),
+    ('401','Fournisseurs, dettes en compte'),('408','Fournisseurs, factures non parvenues'),('409','Fournisseurs débiteurs : avances et acomptes versés'),
+    ('411','Clients'),('416','Clients douteux ou litigieux'),('419','Clients créditeurs : avances et acomptes reçus'),
+    ('421','Personnel, avances et acomptes'),('422','Personnel, rémunérations dues'),('431','Sécurité sociale'),
+    ('441','État, impôt sur les bénéfices'),('443','État, TVA facturée'),('444','État, TVA due ou crédit de TVA'),('4451','État, TVA récupérable sur immobilisations'),
+    ('4452','État, TVA récupérable sur achats'),('447','État, impôts retenus à la source'),
+    ('521','Banques locales'),('54','Instruments de monnaie électronique'),('571','Caisse'),('585','Virements de fonds'),
+    ('601','Achats de marchandises'),('6031','Variations des stocks de marchandises'),('604','Achats stockés de matières et fournitures consommables'),('605','Autres achats'),
+    ('611','Transports sur achats'),('612','Transports sur ventes'),('614','Transports du personnel'),
+    ('621','Sous-traitance générale'),('622','Locations et charges locatives'),('624','Entretien, réparations et maintenance'),('625','Primes d''assurance'),
+    ('627','Publicité, publications, relations publiques'),('628','Frais de télécommunications'),('631','Frais bancaires'),('641','Impôts et taxes directs'),
+    ('661','Rémunérations directes versées au personnel national'),('664','Charges sociales'),('671','Intérêts des emprunts'),('681','Dotations aux amortissements d''exploitation'),
+    ('701','Ventes de marchandises'),('702','Ventes de produits finis'),('705','Travaux facturés'),('706','Services vendus'),('707','Produits accessoires'),
+    ('758','Produits divers'),('771','Intérêts de prêts et créances'),('891','Impôts sur les bénéfices')) v(n, l)
+  on conflict do nothing;
+  insert into public.acct_journals (tenant_id, code, label) values (p_tenant,'VE','Journal des ventes'),(p_tenant,'AC','Journal des achats'),(p_tenant,'CA','Journal de caisse'),
+    (p_tenant,'BQ','Journal de banque'),(p_tenant,'OD','Opérations diverses'),(p_tenant,'AN','À-nouveaux') on conflict do nothing;
+  insert into public.tenant_settings (tenant_id) values (p_tenant) on conflict do nothing;
+  insert into public.acct_years (tenant_id, label, start_date, end_date) values (p_tenant, v_y::text, make_date(v_y, 1, 1), make_date(v_y, 12, 31)) on conflict do nothing;
+  insert into public.acct_cash_accounts (tenant_id, name, kind, gl_account) values (p_tenant, 'Caisse principale', 'caisse', '571'), (p_tenant, 'Banque principale', 'banque', '521') on conflict do nothing;
+end $$;
+
+-- Audit
+create trigger audit_acct_invoices after insert or update or delete on public.acct_invoices for each row execute function public.audit_row('compta');
+create trigger audit_acct_bills    after insert or update or delete on public.acct_bills    for each row execute function public.audit_row('compta');
+create trigger audit_acct_payments after insert or update or delete on public.acct_payments for each row execute function public.audit_row('compta');
+create trigger audit_acct_accounts after insert or update or delete on public.acct_accounts for each row execute function public.audit_row('compta');
+create trigger audit_acct_cash     after insert or update or delete on public.acct_cash_accounts for each row execute function public.audit_row('compta');
+
+-- RLS
+do $$
+declare t text;
+begin
+  foreach t in array array['tenant_settings','acct_accounts','acct_journals','acct_years','acct_counters','acct_cash_accounts','acct_entries','acct_lines','acct_invoices','acct_invoice_lines',
+    'acct_einvoice_outbox','acct_bills','acct_bill_lines','acct_payments','acct_internal_transfers'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('revoke all on public.%I from anon', t);
+    if t <> 'acct_counters' then
+      execute format('create policy %I on public.%I for select to authenticated using (tenant_id = public.auth_tenant() and %s)', t||'_s', t,
+        case when t = 'tenant_settings' then 'public.has_any_module()' when t = 'acct_einvoice_outbox' then 'public.acct_can(''write'')' else 'public.acct_can(''read'')' end);
+    end if;
+    if t in ('acct_accounts','acct_cash_accounts','acct_invoices','acct_invoice_lines','acct_bills','acct_bill_lines') then
+      execute format('create policy %I on public.%I for insert to authenticated with check (tenant_id = public.auth_tenant() and public.acct_can(''write''))', t||'_i', t);
+      execute format('create policy %I on public.%I for update to authenticated using (tenant_id = public.auth_tenant() and public.acct_can(''write'')) with check (tenant_id = public.auth_tenant() and public.acct_can(''write''))', t||'_u', t);
+    end if;
+    if t in ('acct_invoice_lines','acct_bill_lines','acct_invoices','acct_bills') then
+      execute format('create policy %I on public.%I for delete to authenticated using (tenant_id = public.auth_tenant() and public.acct_can(''write''))', t||'_d', t);
+    end if;
+  end loop;
+end $$;
+create policy tenant_settings_u on public.tenant_settings for update to authenticated using (tenant_id = public.auth_tenant() and public.acct_can('write')) with check (tenant_id = public.auth_tenant() and public.acct_can('write'));
+
+-- Compta : écritures et statuts gérés par le serveur uniquement
+revoke insert, update, delete on public.acct_journals, public.acct_years, public.acct_counters, public.acct_entries, public.acct_lines, public.acct_payments,
+  public.acct_internal_transfers, public.acct_einvoice_outbox from authenticated;
+revoke insert, update, delete on public.acct_accounts, public.acct_cash_accounts from authenticated;
+revoke update on public.tenant_settings from authenticated;
+revoke insert, update on public.acct_invoices, public.acct_bills from authenticated;
+grant insert (number, label, postable, active), update (label, postable, active) on public.acct_accounts to authenticated;
+grant insert (name, kind, gl_account, active), update (name, active) on public.acct_cash_accounts to authenticated;
+grant update (legal_name, tax_id, rccm, tax_regime, address, phone, email, vat_rate, invoice_footer, einvoice_enabled, einvoice_provider) on public.tenant_settings to authenticated;
+grant insert (party_id, pole, project_id, invoice_date, due_date, notes), update (party_id, pole, project_id, invoice_date, due_date, notes) on public.acct_invoices to authenticated;
+grant insert (supplier_id, supplier_ref, pole, project_id, bill_date, due_date, notes), update (supplier_id, supplier_ref, pole, project_id, bill_date, due_date, notes) on public.acct_bills to authenticated;
+grant insert, update, delete on public.acct_invoice_lines, public.acct_bill_lines to authenticated;
+grant delete on public.acct_invoices, public.acct_bills to authenticated;
+revoke truncate, references, trigger on all tables in schema public from anon, authenticated;
+grant select on public.acct_cash_balance, public.acct_invoice_summary to authenticated;
+revoke all on public.acct_cash_balance, public.acct_invoice_summary from anon;
+
+revoke execute on all functions in schema public from public, anon;
+grant execute on function public.acct_can(text), public.acct_manual_entry(text,date,text,text,jsonb), public.acct_reverse(uuid,date,text), public.acct_open_year(text,date,date),
+  public.acct_set_year_closed(uuid,boolean), public.acct_save_invoice(jsonb,jsonb), public.acct_save_bill(jsonb,jsonb), public.acct_issue_invoice(uuid), public.acct_credit_note(uuid),
+  public.acct_invoice_from_sale(uuid), public.acct_post_bill(uuid), public.acct_record_payment(text,uuid,uuid,uuid,uuid,numeric,date,text,text),
+  public.acct_cash_operation(text,uuid,numeric,date,text,text,text,uuid,uuid), public.acct_cash_transfer(uuid,uuid,numeric,date,text), public.acct_reconcile(uuid[],date),
+  public.acct_balance(date,date), public.acct_pole_result(date,date), public.acct_forecast(int) to authenticated;
