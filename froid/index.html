@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.neon.tech; base-uri 'none'; form-action 'self'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0f3d5e">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="stylesheet" href="../css/pole.css">
+<title>ODEF Froid — Interventions, équipements, contrats</title>
+</head>
+<body>
+<div id="boot" class="boot">Chargement…</div>
+<div id="shell" hidden>
+  <aside class="side">
+    <div class="brand"><span id="brand-ico"></span><div><b id="brand-name"></b><small id="tenant"></small></div></div>
+    <nav id="nav" aria-label="Navigation"></nav>
+    <div class="side-foot"><small id="who"></small><a class="ghostlink" href="../">← Hub ODEF</a><button id="logout" type="button" class="ghost sm">Déconnexion</button></div>
+  </aside>
+  <main id="main" tabindex="-1"></main>
+</div>
+<nav id="bottom" class="bottom" aria-label="Navigation mobile" hidden></nav>
+<script src="../vendor/supabase.js"></script>
+<script src="../vendor/postgrest.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -4,12 +4,12 @@ const KIND = [['portail', 'Portail'], ['grille', 'Grille'], ['charpente', 'Charp
 const ST = { devis: 'Devis', accepte: 'Accepté', en_fabrication: 'En fabrication', termine: 'Terminé', livre: 'Livré', annule: 'Annulé' };
 const NEXT = { devis: ['accepte', 'Accepter le devis'], accepte: ['en_fabrication', 'Lancer la fabrication'], en_fabrication: ['termine', 'Marquer terminé'], termine: ['livre', 'Livrer'] };
 
-export async function mount(root, { sb, level }) {
+export async function mount(root, { sb, level, tab = 'cmd', hideTabs = false }) {
   const canWrite = level === 'write' || level === 'admin';
-  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body);
+  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body); tabs.hidden = hideTabs;
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { data, error } = await p; error ? fail(error) : (toast(typeof ok === 'function' ? ok(data) : ok), after()); };
-  const go = (k) => tabs.replaceChildren(...[['cmd', 'Commandes', orders], ['atl', 'Atelier', workshop]].map(([id, l, fn]) => el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));
+  const go = (k) => !hideTabs && tabs.replaceChildren(...[['cmd', 'Commandes', orders], ['atl', 'Atelier', workshop]].map(([id, l, fn]) => el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));
   const clients = async () => (await sb.from('parties').select('id,name').contains('roles', ['client']).eq('active', true).order('name').limit(500)).data || [];
   const projects = async () => (await sb.from('btp_projects').select('id,code,name').order('created_at', { ascending: false }).limit(200)).data || [];
   const kpi = (l, v, bad) => el('div', { className: 'kpi' + (bad ? ' bad' : '') }, el('small', { textContent: l }), el('b', { textContent: v }));
@@ -72,5 +72,5 @@ export async function mount(root, { sb, level }) {
     body.replaceChildren(el('p', { className: 'muted', textContent: 'Commandes à fabriquer, par échéance.' }), el('div', { className: 'list' }, data.length ? data.map((o) => el('button', { className: 'row' + (o.late ? ' lowrow' : ''), onclick: () => view(o) },
       el('strong', { textContent: `${o.number} · ${o.title}` }), el('small', { textContent: `${ST[o.status]}${o.due_date ? ' · échéance ' + o.due_date : ' · sans échéance'}${o.late ? ' · ⚠ retard' : ''}` }))) : [el('small', { textContent: 'Aucune commande en cours.' })]));
   }
-  orders();
+  ({ cmd: orders, atl: workshop }[tab] || orders)();
 }
