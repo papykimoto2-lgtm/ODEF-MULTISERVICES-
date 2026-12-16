@@ -43,8 +43,8 @@ Limite : « opérationnel » = vérifié en local/CI et E2E Neon ponctuel. Aucun
 |---|---|
 | RLS + fonctions SECURITY DEFINER durcies, REVOKE anon (t17) | ✅ |
 | CSP stricte, pas de secret client | ✅ |
-| Migrations 0020–0023 sur Neon de production | ⛔ non appliquées (0020–0022 appliquées sur la branche de test, 0022 dans une version antérieure à l'audit) |
-| Smoke Neon (`neon-smoke`) | ⛔ jamais exécuté en CI |
+| Neon | ⚠ Une seule branche existait : `production`. 0020–0022 (0022 d'avant audit) y ont été appliquées pendant le développement, avec des données E2E (tenant `autre-test`). 0023 et le correctif d'audit 0022 ne sont **pas** sur `production`. Snapshot `avant-j27-production`. Branche `test-j27` (copie) : delta d'audit + 0023 appliqués, smoke SQL OK. |
+| Smoke Neon (`neon-smoke`) | 🟡 smoke SQL manuel sur `test-j27` (habilitation, conflits de date, double véhicule, REVOKE anon) ; concurrence 2 sessions non testée sur Neon ; job CI jamais exécuté |
 | Recette par profil métier | ⛔ |
 | Licence GPL-3.0 `libredwg-web` | ⚠ décision juridique en attente |
 
