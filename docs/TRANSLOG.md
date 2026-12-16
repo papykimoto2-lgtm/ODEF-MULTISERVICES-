@@ -38,3 +38,15 @@
 - Visite médicale NULL refusée aussi au dispatch.
 - Trigger `trp_trip_assign_guard` : création/changement de date, véhicule ou chauffeur d'un voyage planifié/en cours → verrous, conflits véhicule/chauffeur/équipage, habilitations.
 - `tests/concurrency.sh` : 2 scénarios (équipage, création de voyage) ; prouvés échouant sans verrou.
+
+## J28 — Suivi opérationnel des missions
+
+Migration `0024_translog_suivi.sql`. Interface `#/suivi` et `#/suivi/<voyage>`.
+
+- Tables : `trp_geofences`, `trp_positions` (immuable), `trp_trip_events` (journal immuable, audité). Vue `trp_trip_follow` (dernier signal, alertes).
+- Écriture uniquement par RPC : `trp_position_report`, `trp_trip_event_add`, `trp_geofence_save`, `trp_set_signal_minutes`. Verrou du voyage : pas de doublon d'entrée/sortie de zone en concurrence.
+- Distinction : position **GPS vérifié** = source gps, précision ≤ 100 m, horodatage ≤ 10 min d'écart (calculé serveur). Sinon « GPS non vérifié » ou « Déclaré » (manuel). Le géofencing ne s'appuie que sur le GPS vérifié.
+- Sans boîtier : déclaration manuelle des étapes, preuve de livraison (réceptionnaire obligatoire).
+- Alertes : absence de signal (`signal_minutes`), départ en retard, voyage dépassé, incidents ouverts.
+- Limites : boîtiers GPS externes (Edge Function d'ingestion) non développés ; rétention des positions non traitée ; hors-ligne/synchro = J32 ; aucun fond de carte (tracé SVG relatif) ; aucun E2E navigateur sur backend réel.
+- Aucune migration appliquée sur Neon `production`.
