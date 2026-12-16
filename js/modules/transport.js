@@ -3,7 +3,7 @@ import { el, num, fmt, field, toast, select, today, downloadCsv, tidy } from '..
 const TST = { planifie: 'Planifié', en_cours: 'En cours', livre: 'Livré', annule: 'Annulé' };
 const VST = { disponible: 'Disponible', en_mission: 'En mission', maintenance: 'En maintenance', hors_service: 'Hors service' };
 const VKIND = [['camion_benne', 'Camion-benne'], ['camion_plateau', 'Camion plateau'], ['pickup', 'Pick-up'], ['autre', 'Autre']];
-const CKIND = [['carburant', 'Carburant'], ['entretien', 'Entretien'], ['reparation', 'Réparation'], ['assurance', 'Assurance'], ['peage', 'Péage'], ['autre', 'Autre']];
+const CKIND = [['entretien', 'Entretien'], ['reparation', 'Réparation'], ['assurance', 'Assurance'], ['autre', 'Autre']]; // carburant et péages : Transport > Dépenses (J29)
 
 export async function mount(root, { sb, level, tab = 'trips', hideTabs = false }) {
   const canWrite = level === 'write' || level === 'admin';
@@ -80,7 +80,7 @@ export async function mount(root, { sb, level, tab = 'trips', hideTabs = false }
 
   async function vehicleView(v) {
     const { data: costs } = await sb.from('trp_costs').select('*').eq('vehicle_id', v.id).order('cost_date', { ascending: false }).limit(100);
-    const f = { d: el('input', { type: 'date', value: today(), max: today() }), k: select(CKIND, 'carburant'), a: el('input', { type: 'number', min: 1, step: 100, required: true }), l: el('input', { type: 'number', min: 0.1, step: 0.1, placeholder: 'L' }), n: el('input', { maxLength: 300 }) };
+    const f = { d: el('input', { type: 'date', value: today(), max: today() }), k: select(CKIND, 'entretien'), a: el('input', { type: 'number', min: 1, step: 100, required: true }), l: el('input', { type: 'number', min: 0.1, step: 0.1, placeholder: 'L' }), n: el('input', { maxLength: 300 }) };
     const st = (s, l) => el('button', { className: 'ghost sm', textContent: l, onclick: () => act(sb.rpc('trp_set_vehicle_status', { p_id: v.id, p_status: s }), 'Statut mis à jour', vehicles) });
     body.replaceChildren(el('button', { className: 'ghost', textContent: '← Véhicules', onclick: vehicles }), el('h2', { textContent: `${v.plate} · ${v.name || ''}` }),
       el('p', { textContent: `${VST[v.status]} · assurance ${v.insurance_expiry || '—'}${exp(v.insurance_expiry) ? ' ⚠' : ''} · visite ${v.inspection_expiry || '—'}${exp(v.inspection_expiry) ? ' ⚠' : ''} · coûts cumulés ${fmt(v.costs_total)}` }),

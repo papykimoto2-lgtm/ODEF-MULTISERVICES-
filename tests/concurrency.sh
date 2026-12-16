@@ -7,7 +7,7 @@ db="erp_conc_$$"
 psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
 trap 'psql -qX -d postgres -c "drop database $db" >/dev/null' EXIT
 P="psql -qX -d $db -v ON_ERROR_STOP=1"
-{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0025.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
+{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0026.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
 $P >/dev/null <<'SQL'
 insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000002','m@t.test','x');
 insert into tenants(id,name,slug) values ('aaaaaaaa-0000-0000-0000-000000000001','ODEF','odef');
@@ -77,4 +77,48 @@ pos 20 & pos 10 & wait
 g=$(psql -qXAt -d $db -c "select count(*) from trp_trip_events where kind='geofence_entree'")
 if [ "$g" != 1 ]; then echo "FAIL concurrence géofence : $g entrées (attendu 1)"; exit 1; fi
 echo "PASS concurrence géofence : 1 entrée sur 2 positions simultanées"
+# Scénario 4 (J29) : même justificatif saisi en simultané → une seule dépense ; double validation simultanée → une seule, coût du voyage non cumulé
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000007','m7@t.test','x'),('00000000-0000-0000-0000-000000000008','m8@t.test','x');
+insert into profiles(id,tenant_id,role,full_name) values ('00000000-0000-0000-0000-000000000007','aaaaaaaa-0000-0000-0000-000000000001','manager','M7'),('00000000-0000-0000-0000-000000000008','aaaaaaaa-0000-0000-0000-000000000001','manager','M8');
+insert into user_modules values ('00000000-0000-0000-0000-000000000007','transport','write'),('00000000-0000-0000-0000-000000000008','transport','write');
+SQL
+exp() { # $1 = montant
+  psql -qXAt -d $db -v ON_ERROR_STOP=0 <<SQL >/dev/null 2>&1
+set role authenticated;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","role":"authenticated"}',false);
+begin;
+select trp_expense_save(null,(select id from trp_vehicles where plate='1111 AA 01'),null,current_date,'peage',$1,null,null,false,null,'CC-1',null,null,null);
+select pg_sleep(1.5);
+commit;
+SQL
+}
+exp 4000 & exp 4100 & wait
+x=$(psql -qXAt -d $db -c "select count(*) from trp_expenses where receipt_ref = 'CC-1'")
+if [ "$x" != 1 ]; then echo "FAIL concurrence justificatif : $x dépenses (attendu 1)"; exit 1; fi
+echo "PASS concurrence justificatif : 1 dépense sur 2 saisies simultanées du même ticket"
+EID=$(psql -qXAt -d $db -c "select id from trp_expenses where receipt_ref = 'CC-1'")
+TID=$(psql -qXAt -d $db -c "select id from trp_trips where destination='Bouake'")
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+set role authenticated;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","role":"authenticated"}',false);
+select trp_expense_save(null,(select id from trp_vehicles where plate='1111 AA 01'),'$TID',current_date,'carburant',30000,35,500,true,null,'CC-2',null,null,null);
+SQL
+FID=$(psql -qXAt -d $db -c "select id from trp_expenses where receipt_ref = 'CC-2'")
+rev() { # $1 = utilisateur
+  psql -qXAt -d $db -v ON_ERROR_STOP=0 <<SQL >/dev/null 2>&1
+set role authenticated;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000$1","role":"authenticated"}',false);
+begin;
+select trp_expense_review('$FID','valide');
+select pg_sleep(1.5);
+commit;
+SQL
+}
+rev 7 & rev 8 & wait
+v=$(psql -qXAt -d $db -c "select count(*) from trp_expenses where id = '$FID' and status = 'valide'")
+c=$(psql -qXAt -d $db -c "select fuel_cost from trp_trips where id = '$TID'")
+a=$(psql -qXAt -d $db -c "select count(*) from audit_log where entity = 'trp_expenses' and entity_id = '$FID' and action = 'UPDATE'")
+if [ "$v" != 1 ] || [ "$c" != 30000 ] || [ "$a" != 1 ]; then echo "FAIL concurrence validation : valide=$v coût=$c mises à jour=$a (attendu 1 / 30000 / 1)"; exit 1; fi
+echo "PASS concurrence validation : 1 validation sur 2, coût du voyage 30 000 (non cumulé)"
 if [ "$n" = 1 ]; then echo "PASS concurrence : 1 affectation sur 2 tentatives simultanées"; else echo "FAIL concurrence : $n affectations (attendu 1)"; exit 1; fi
