@@ -98,7 +98,7 @@ function renderHub() {
   const grid = $('#grid');
   grid.replaceChildren(...MODULES.map((m) => {
     const ok = state.allowed.has(m.code);
-    const card = el('a', { className: 'card' + (ok ? '' : ' off'), href: ok ? `#/m/${m.code}` : '#/' , role: 'listitem' },
+    const card = el('a', { className: 'card' + (ok ? '' : ' off'), href: ok ? (m.app || `#/m/${m.code}`) : '#/' , role: 'listitem' },
       el('span', { className: 'ico', textContent: m.icon }),
       el('strong', { textContent: m.label }),
       el('small', { textContent: m.desc }));
