@@ -33,3 +33,8 @@
 - Concurrence : verrou `FOR UPDATE` sur véhicule/personne dans `trp_order_dispatch` et `trp_crew_guard` ; `tests/concurrency.sh` (2 sessions).
 - Tests : `tests/selfcheck_runner.sh` prouve que `run_sql.sh` échoue sur assertion fausse, erreur SQL ou suite vide.
 - CI : job `sql` sur PostgreSQL du runner (plus de pull Docker).
+
+### J27 — sécurisation post-J26 (0023)
+- Visite médicale NULL refusée aussi au dispatch.
+- Trigger `trp_trip_assign_guard` : création/changement de date, véhicule ou chauffeur d'un voyage planifié/en cours → verrous, conflits véhicule/chauffeur/équipage, habilitations.
+- `tests/concurrency.sh` : 2 scénarios (équipage, création de voyage) ; prouvés échouant sans verrou.

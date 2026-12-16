@@ -27,7 +27,7 @@ insert into parties(name,roles) values ('Client A','{client}'),('Client B','{cli
 insert into btp_projects(name,client_name,status,budget) values ('Chantier P1','A','en_cours',1000000),('Chantier P2','B','en_cours',2000000);
 insert into btp_expenses(project_id,category,label,amount) select id,'materiaux','Ciment '||name,100000 from btp_projects;
 insert into trp_vehicles(plate,name) values ('AA-111-CI','Camion 1'),('BB-222-CI','Camion 2');
-insert into trp_drivers(name,phone) values ('Kone','0101'),('Yao','0202');
+insert into trp_drivers(name,phone,licence_expiry,medical_expiry) values ('Kone','0101','2099-01-01','2099-01-01'),('Yao','0202','2099-01-01','2099-01-01');
 select id as v1 from trp_vehicles where plate='AA-111-CI' \gset
 select id as v2 from trp_vehicles where plate='BB-222-CI' \gset
 select id as d1 from trp_drivers where name='Kone' \gset

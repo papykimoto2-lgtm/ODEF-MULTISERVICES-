@@ -7,7 +7,7 @@ db="erp_conc_$$"
 psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
 trap 'psql -qX -d postgres -c "drop database $db" >/dev/null' EXIT
 P="psql -qX -d $db -v ON_ERROR_STOP=1"
-{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0022.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
+{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0023.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
 $P >/dev/null <<'SQL'
 insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000002','m@t.test','x');
 insert into tenants(id,name,slug) values ('aaaaaaaa-0000-0000-0000-000000000001','ODEF','odef');
@@ -35,4 +35,19 @@ SQL
 run Bouake > /tmp/conc_a.$$ & run Daloa > /tmp/conc_b.$$ & wait
 n=$(psql -qXAt -d $db -c "select count(*) from trp_trip_crew")
 rm -f /tmp/conc_a.$$ /tmp/conc_b.$$
+# Scénario 2 : deux créations de voyage simultanées (même véhicule, même jour) — chemin de planification/changement de date
+ins() {
+  psql -qXAt -d $db -v ON_ERROR_STOP=0 <<SQL >/dev/null 2>&1
+set role authenticated;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","role":"authenticated"}',false);
+begin;
+insert into public.trp_trips(vehicle_id,customer_id,trip_date,origin,destination,cargo,price) values ((select id from public.trp_vehicles where plate='1111 AA 01'),(select id from public.parties limit 1),current_date+5,'Abidjan','$1','Sacs',1);
+select pg_sleep(1.5);
+commit;
+SQL
+}
+ins Man & ins Odienne & wait
+m=$(psql -qXAt -d $db -c "select count(*) from trp_trips where trip_date = current_date+5 and vehicle_id = (select id from trp_vehicles where plate='1111 AA 01')")
+if [ "$m" != 1 ]; then echo "FAIL concurrence voyages : $m voyages (attendu 1)"; exit 1; fi
+echo "PASS concurrence voyages : 1 voyage sur 2 créations simultanées"
 if [ "$n" = 1 ]; then echo "PASS concurrence : 1 affectation sur 2 tentatives simultanées"; else echo "FAIL concurrence : $n affectations (attendu 1)"; exit 1; fi

@@ -26,7 +26,7 @@ insert into trp_vehicles(plate, name, capacity_t, insurance_expiry) values ('123
 select id as v1 from trp_vehicles where plate='1234 AB 01' \gset
 select id as v2 from trp_vehicles where plate='5678 CD 01' \gset
 select id as v3 from trp_vehicles where plate='9999 ZZ 01' \gset
-insert into trp_drivers(name, licence_expiry) values ('Kouassi','2099-01-01'),('Yao','2020-01-01');
+insert into trp_drivers(name, licence_expiry, medical_expiry) values ('Kouassi','2099-01-01','2099-01-01'),('Yao','2020-01-01','2099-01-01');
 select id as d1 from trp_drivers where name='Kouassi' \gset
 select id as d2 from trp_drivers where name='Yao' \gset
 select id as c from parties where name='Client Koffi' \gset
