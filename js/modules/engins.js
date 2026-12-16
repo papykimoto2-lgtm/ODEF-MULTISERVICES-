@@ -6,12 +6,12 @@ const CST = { brouillon: 'Réservé', actif: 'En cours', termine: 'Terminé', an
 const RATE = [['jour', 'Par jour'], ['heure', 'Par heure'], ['forfait', 'Forfait']];
 const h1 = (n) => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(num(n));
 
-export async function mount(root, { sb, level }) {
+export async function mount(root, { sb, level, tab = 'parc', hideTabs = false }) {
   const canWrite = level === 'write' || level === 'admin';
-  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body);
+  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body); tabs.hidden = hideTabs;
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { data, error } = await p; error ? fail(error) : (toast(typeof ok === 'function' ? ok(data) : ok), after()); };
-  const go = (k) => tabs.replaceChildren(...[['parc', 'Parc', parc], ['ctr', 'Contrats', contracts], ['plan', 'Planning', planning]].map(([id, l, fn]) => el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));
+  const go = (k) => !hideTabs && tabs.replaceChildren(...[['parc', 'Parc', parc], ['ctr', 'Contrats', contracts], ['plan', 'Planning', planning]].map(([id, l, fn]) => el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));
   const machines = async () => (await sb.from('eng_machine_view').select('*').eq('active', true).order('code').limit(300)).data || [];
   const clients = async () => (await sb.from('parties').select('id,name').contains('roles', ['client']).eq('active', true).order('name').limit(500)).data || [];
   const projects = async () => (await sb.from('btp_projects').select('id,code,name').order('created_at', { ascending: false }).limit(200)).data || [];
@@ -106,5 +106,5 @@ export async function mount(root, { sb, level }) {
       el('div', { className: 'list' }, ms.map((m) => el('div', { className: 'row' }, el('strong', { textContent: `${m.code} · ${m.name} — ${MST[m.status]}` }),
         ...(by.get(m.id) || [el('small', { textContent: 'Libre.' })]).map((c) => c.number ? el('small', { textContent: `${c.start_date} → ${c.end_date} · ${c.number} · ${CST[c.status]}${c.overdue ? ' ⚠' : ''}` }) : c)))));
   }
-  parc();
+  ({ parc, ctr: contracts, plan: planning }[tab] || parc)();
 }

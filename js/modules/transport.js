@@ -5,12 +5,12 @@ const VST = { disponible: 'Disponible', en_mission: 'En mission', maintenance: '
 const VKIND = [['camion_benne', 'Camion-benne'], ['camion_plateau', 'Camion plateau'], ['pickup', 'Pick-up'], ['autre', 'Autre']];
 const CKIND = [['carburant', 'Carburant'], ['entretien', 'Entretien'], ['reparation', 'Réparation'], ['assurance', 'Assurance'], ['peage', 'Péage'], ['autre', 'Autre']];
 
-export async function mount(root, { sb, level }) {
+export async function mount(root, { sb, level, tab = 'trips', hideTabs = false }) {
   const canWrite = level === 'write' || level === 'admin';
-  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body);
+  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body); tabs.hidden = hideTabs;
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { data, error } = await p; error ? fail(error) : (toast(typeof ok === 'function' ? ok(data) : ok), after()); };
-  const go = (k) => tabs.replaceChildren(...[['trips', 'Voyages', trips], ['veh', 'Véhicules', vehicles], ['drv', 'Chauffeurs', drivers]].map(([id, l, fn]) => el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));
+  const go = (k) => !hideTabs && tabs.replaceChildren(...[['trips', 'Voyages', trips], ['veh', 'Véhicules', vehicles], ['drv', 'Chauffeurs', drivers]].map(([id, l, fn]) => el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));
   const vehs = async () => (await sb.from('trp_vehicle_view').select('*').eq('active', true).order('plate').limit(200)).data || [];
   const drvs = async () => (await sb.from('trp_drivers').select('*').eq('active', true).order('name').limit(200)).data || [];
   const clients = async () => (await sb.from('parties').select('id,name').contains('roles', ['client']).eq('active', true).order('name').limit(500)).data || [];
@@ -98,5 +98,5 @@ export async function mount(root, { sb, level }) {
       el('div', { className: 'list' }, list.map((d) => el('div', { className: 'row' + (exp(d.licence_expiry) ? ' lowrow' : '') }, el('strong', { textContent: d.name }), el('small', { textContent: `${d.phone || '—'} · permis ${d.licence_no || '—'} · valide jusqu'au ${d.licence_expiry || '—'}${exp(d.licence_expiry) ? ' ⚠' : ''}` }),
         canWrite && el('button', { className: 'ghost sm', textContent: 'Désactiver', onclick: () => act(sb.from('trp_drivers').update({ active: false }).eq('id', d.id), 'Désactivé', drivers) })))));
   }
-  trips();
+  ({ trips, veh: vehicles, drv: drivers }[tab] || trips)();
 }
