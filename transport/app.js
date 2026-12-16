@@ -1,0 +1,13 @@
+import { boot } from '../js/shell/shell.js';
+
+const view = async (m, ...a) => (await import(m)).render(...a);
+
+boot({
+  module: 'transport', icon: '🚛', name: 'Transport', title: 'ODEF Transport — Voyages, véhicules, chauffeurs',
+  nav: [['#/', '📊', 'Tableau de bord'], ['#/voyages', '🚚', 'Voyages'], ['#/vehicules', '🚛', 'Véhicules'], ['#/chauffeurs', '🧑‍✈️', 'Chauffeurs'], ['#/finance', '💰', 'Finance']],
+  route: (ctx, p) => {
+    if (p[0] === 'voyages' || p[0] === 'vehicules' || p[0] === 'chauffeurs') return view('./views/gestion.js', ctx, { voyages: 'trips', vehicules: 'veh', chauffeurs: 'drv' }[p[0]]);
+    if (p[0] === 'finance') return view('../js/finance/pole.js', ctx, 'transport', p[1] || 'caisse', '#/finance', p[2]);
+    return view('./views/dashboard.js', ctx);
+  }
+});
