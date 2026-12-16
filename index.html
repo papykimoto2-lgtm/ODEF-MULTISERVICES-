@@ -15,7 +15,7 @@
   <form id="login-form" autocomplete="on">
     <h1>ODEF Multiservices</h1>
     <label>E-mail<input name="email" type="email" required autocomplete="username"></label>
-    <label>Mot de passe<input name="password" type="password" required minlength="8" autocomplete="current-password"></label>
+    <label>Mot de passe<span class="pw"><input name="password" type="password" required minlength="8" autocomplete="current-password"><button type="button" id="pw-toggle" class="ghost" aria-label="Afficher le mot de passe" aria-pressed="false">Afficher</button></span></label>
     <button type="submit">Connexion</button>
     <p id="login-msg" role="alert"></p>
   </form>

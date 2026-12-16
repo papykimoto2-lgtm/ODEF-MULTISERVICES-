@@ -31,7 +31,7 @@ function neonClient({ NEON_AUTH_URL: AUTH, NEON_DATA_API_URL: REST }) {
       async getSession() { const t = await token(); return { data: { session: t ? { user: userOf(t) } : null }, error: null }; },
       async signInWithPassword({ email, password }) {
         const r = await post('/sign-in/email', { email, password });
-        if (!r.ok) return { data: null, error: { message: 'Identifiants invalides' } };
+        if (!r.ok) return { data: null, error: { message: r.status === 403 ? 'Domaine non autorisé (Neon Auth) : utilisez l\'adresse de production.' : 'Identifiants invalides' } };
         jwt = null; await token();
         return { data: {}, error: null };
       },

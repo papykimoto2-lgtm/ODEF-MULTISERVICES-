@@ -53,3 +53,5 @@ tfoot th{background:#e3e9ee}
 .kpi.neg b{color:#c0392b}.chart{width:100%;max-width:560px;height:auto}a.kpi{text-decoration:none;color:inherit}
 .row.static{cursor:default}.row .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}tr.late{background:#fff1ee}.bad{color:#b42318}
 .diff{margin:.25rem 0 0;padding-left:1rem;font-size:.85rem;word-break:break-word}.diff del{color:#b42318}.diff ins{color:#067647;text-decoration:none}
+
+.pw{display:flex;gap:6px;align-items:stretch}.pw input{flex:1;min-width:0}.pw button{padding:0 12px;white-space:nowrap}
