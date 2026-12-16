@@ -1,8 +1,9 @@
 import { el, num, fmt, field, select, toast, downloadCsv, tidy } from '../../js/ui.js';
 import * as v2 from '../../js/modules/btp_v2.js';
+import { dqePanel, docsPanel, incidentsPanel } from './ingenierie.js';
 import { KINDS, STATUS, CATS, badge, label, kpi, meter, pct, bars, section, empty, table, today } from './common.js';
 
-const TABS = [['synth', 'Synthèse'], ['plan', 'Planning'], ['dep', 'Dépenses'], ['sit', 'Situations'], ['sub', 'Sous-traitants'], ['log', 'Journal'], ['rec', 'Réception']];
+const TABS = [['synth', 'Synthèse'], ['plan', 'Planning'], ['dqe', 'DQE & Métrés'], ['doc', 'Documents'], ['imp', 'Imprévus'], ['dep', 'Dépenses'], ['sit', 'Situations'], ['sub', 'Sous-traitants'], ['log', 'Journal'], ['rec', 'Réception']];
 
 export async function render(ctx, id, tab) {
   const { sb, canWrite, level, admin, fail, reload } = ctx;
@@ -29,7 +30,7 @@ export async function render(ctx, id, tab) {
     el('div', { className: 'hactions' }, canWrite && statusSel));
   const nav = el('nav', { className: 'tabs', ariaLabel: 'Sections du chantier' }, TABS.map(([k, l]) => el('a', { className: 'tab' + (k === tab ? ' on' : ''), href: `#/chantier/${id}/${k}`, textContent: l })));
 
-  const views = { synth, plan, dep, sit: () => v2.situationsPanel(pctx), sub: () => v2.subcontractPanel(pctx), log: () => v2.logPanel(pctx), rec: () => v2.receptionPanel(pctx) };
+  const views = { synth, plan, dep, dqe: () => dqePanel(pctx, id), doc: () => docsPanel(pctx, id), imp: () => incidentsPanel({ ...pctx, admin }, id), sit: () => v2.situationsPanel(pctx), sub: () => v2.subcontractPanel(pctx), log: () => v2.logPanel(pctx), rec: () => v2.receptionPanel(pctx) };
   const body = await views[tab]();
   return el('div', { className: 'page' }, head, nav, tab === 'synth' ? null : finKpis(), body);
 
