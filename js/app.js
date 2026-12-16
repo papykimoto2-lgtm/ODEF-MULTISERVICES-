@@ -148,7 +148,7 @@ $('#login-form').addEventListener('submit', async (e) => {
   const { error } = await sb.auth.signInWithPassword({ email: String(f.get('email')).trim(), password: String(f.get('password')) });
   if (error) {
     if (++state.fails >= 5) { state.lockUntil = Date.now() + 60000; state.fails = 0; }
-    return renderLogin('Identifiants invalides.');
+    return renderLogin(error.message?.includes('Domaine') ? error.message : 'Identifiants invalides.');
   }
   state.fails = 0;
   e.target.reset();
@@ -163,3 +163,9 @@ $('#foot').textContent = `📍 ${CFG.ADDRESS} · WhatsApp ${CFG.WHATSAPP} · Té
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 sb ? loadSession() : renderLogin('Configurer js/config.js (URL et clé publique Supabase).');
+
+document.getElementById('pw-toggle')?.addEventListener('click', (e) => {
+  const i = e.currentTarget.parentElement.querySelector('input'), show = i.type === 'password';
+  i.type = show ? 'text' : 'password'; e.currentTarget.textContent = show ? 'Masquer' : 'Afficher';
+  e.currentTarget.ariaLabel = show ? 'Masquer le mot de passe' : 'Afficher le mot de passe'; e.currentTarget.ariaPressed = String(show);
+});
