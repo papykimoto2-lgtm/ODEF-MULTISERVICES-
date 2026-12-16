@@ -3,9 +3,9 @@
 # Usage : PGHOST=… PGPORT=… PGUSER=… tests/run_sql.sh [suite…]   (défaut : toutes)
 set -u
 cd "$(dirname "$0")/.."
-DIST=supabase/dist/all_0001_0015.sql
-declare -A MIN=([t14_btp_v2]=35 [t15_profils_perimetre]=29 [t16_tracabilite]=33 [t17_securite_schema]=18 [t18_btp_engineering]=29)
-SUITES=("${@:-t14_btp_v2 t15_profils_perimetre t16_tracabilite t17_securite_schema t18_btp_engineering}")
+DIST=supabase/dist/all_0001_0016.sql
+declare -A MIN=([t14_btp_v2]=35 [t15_profils_perimetre]=29 [t16_tracabilite]=33 [t17_securite_schema]=18 [t18_btp_engineering]=29 [t19_finance_pole]=30)
+SUITES=("${@:-t14_btp_v2 t15_profils_perimetre t16_tracabilite t17_securite_schema t18_btp_engineering t19_finance_pole}")
 read -ra SUITES <<<"${SUITES[*]}"
 cmp -s "$DIST" <(cat supabase/migrations/0*.sql) || { echo "FAIL dist != migrations"; exit 1; }
 rc=0
