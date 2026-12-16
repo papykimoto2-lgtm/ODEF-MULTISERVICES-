@@ -15,7 +15,7 @@ const td = (t, c = '') => el('td', { className: c, textContent: t ?? '' });
 const tag = (c, t) => el('span', { className: 'badge b-' + c, textContent: t });
 const rows0 = (n, msg) => (n ? [] : [el('tr', {}, el('td', { colSpan: 9, className: 'muted', textContent: msg }))]);
 
-export async function render(ctx, pole, tab = 'caisse', base = '#/finance') {
+export async function render(ctx, pole, tab = 'caisse', base = '#/finance', subTab = 'journal') {
   const { sb, canWrite, admin, fail, reload } = ctx;
   if (!TABS.some((t) => t[0] === tab)) tab = 'caisse';
   const rpc = (f, a, ok, after = reload) => sb.rpc(f, a).then(({ data, error }) => (error ? fail(error) : (toast(ok(data)), after())));
@@ -71,21 +71,91 @@ export async function render(ctx, pole, tab = 'caisse', base = '#/finance') {
         tbl(['Date', 'Objet', 'Montant', 'Niveau requis', 'Statut', 'Note', ''], [...r.data.map(row), ...rows0(r.data.length, 'Aucune demande.')])));
   }
 
-  // ---------- Comptabilité ----------
+  // ---------- Comptabilité (sous-onglets : une vue à la fois, sans longue page) ----------
   async function compta() {
     if (ctx.role === 'user') return panel('Comptabilité', el('p', { className: 'muted', textContent: 'Réservée aux responsables.' }));
-    const q = new URLSearchParams(location.hash.split('?')[1] || ''), from = q.get('from') || monthStart(), to = q.get('to') || today();
-    const [res, bal, led] = await Promise.all([sb.rpc('pole_result', { p_pole: pole, p_from: from, p_to: to }), sb.rpc('pole_balance', { p_pole: pole, p_from: from, p_to: to }), sb.rpc('pole_ledger', { p_pole: pole, p_from: from, p_to: to, p_limit: 500 })]);
-    if (res.error || bal.error || led.error) throw res.error || bal.error || led.error;
-    const r = res.data[0] || { produits: 0, charges: 0, resultat: 0 };
+    const SUB = [['journal', '📓 Journal'], ['gl', '📚 Grand livre'], ['balance', '⚖️ Balance'], ['resultat', '📊 Résultat'], ['treso', '💵 Trésorerie']];
+    const sub = SUB.some((x) => x[0] === subTab) ? subTab : 'journal';
+    const q = new URLSearchParams(location.hash.split('?')[1] || ''), from = q.get('from') || monthStart(), to = q.get('to') || today(), acc = q.get('acc') || '';
+    const href = (k, extra = {}) => `${base}/compta/${k}?` + new URLSearchParams({ from, to, ...(acc ? { acc } : {}), ...extra });
+    const subNav = el('nav', { className: 'tabs sub', ariaLabel: 'États comptables' }, SUB.map(([k, l]) => el('a', { className: 'tab' + (k === sub ? ' on' : ''), href: href(k), textContent: l })));
     const d1 = inp({ type: 'date', value: from, ariaLabel: 'Du' }), d2 = inp({ type: 'date', value: to, ariaLabel: 'Au' });
-    const filt = el('form', { className: 'inline', onsubmit: (ev) => { ev.preventDefault(); location.hash = `${base}/compta?from=${d1.value}&to=${d2.value}`; } }, d1, d2, el('button', { type: 'submit', textContent: 'Filtrer' }));
-    const csv = () => downloadCsv([['Date', 'Pièce', 'Journal', 'Libellé', 'Compte', 'Débit', 'Crédit'], ...led.data.map((l) => [l.entry_date, l.number, l.journal_code, l.label, l.account, l.debit, l.credit])], 'journal-pole.csv');
-    return el('div', {}, el('div', { className: 'kpis' }, el('div', { className: 'kpi' }, el('small', { textContent: 'Produits' }), el('b', { textContent: fmt(r.produits) })), el('div', { className: 'kpi' }, el('small', { textContent: 'Charges' }), el('b', { textContent: fmt(r.charges) })),
-        el('div', { className: 'kpi ' + (num(r.resultat) < 0 ? 'bad' : 'good') }, el('small', { textContent: 'Résultat du pôle' }), el('b', { textContent: fmt(r.resultat) }))),
-      panel('Période', filt),
-      panel('Balance du pôle', tbl(['Compte', 'Libellé', 'Débit', 'Crédit'], [...bal.data.map((b) => el('tr', {}, td(b.account), td(b.label), td(fmt(b.debit), 'r'), td(fmt(b.credit), 'r'))), ...rows0(bal.data.length, 'Aucune écriture.')])),
-      panel('Journal du pôle', tbl(['Date', 'Pièce', 'Libellé', 'Compte', 'Débit', 'Crédit'], [...led.data.map((l) => el('tr', {}, td(l.entry_date), td(l.number), td(l.label), td(l.account), td(num(l.debit) ? fmt(l.debit) : '', 'r'), td(num(l.credit) ? fmt(l.credit) : '', 'r'))), ...rows0(led.data.length, 'Aucune écriture.')]),
-        led.data.length ? el('div', { className: 'actions' }, el('button', { className: 'ghost', textContent: 'Exporter CSV', onclick: csv })) : null));
+    const go = (a, b) => { location.hash = href(sub, { from: a, to: b }); };
+    const yr = today().slice(0, 4), qm = Math.floor(new Date().getMonth() / 3) * 3;
+    const preset = (l, a, b) => el('button', { type: 'button', className: 'chip', textContent: l, onclick: () => go(a, b) });
+    const bar = el('form', { className: 'inline period', onsubmit: (ev) => { ev.preventDefault(); go(d1.value, d2.value); } }, d1, d2, el('button', { type: 'submit', textContent: 'Appliquer' }),
+      preset('Ce mois', monthStart(), today()), preset('Trimestre', `${yr}-${String(qm + 1).padStart(2, '0')}-01`, today()), preset('Exercice', `${yr}-01-01`, today()));
+    const view = await ({ journal, gl, balance, resultat, treso }[sub])();
+    return el('div', {}, subNav, bar, view);
+
+    async function journal() {
+      const led = await sb.rpc('pole_ledger', { p_pole: pole, p_from: from, p_to: to, p_limit: 1000 });
+      if (led.error) throw led.error;
+      const search = inp({ type: 'search', placeholder: 'Filtrer : pièce, libellé, compte…', ariaLabel: 'Filtrer' });
+      const out = el('tbody'), foot = el('tfoot');
+      const draw = () => { const v = search.value.trim().toLowerCase(); const rows = led.data.filter((l) => !v || `${l.number} ${l.label} ${l.account}`.toLowerCase().includes(v));
+        out.replaceChildren(...rows.map((l) => el('tr', {}, td(l.entry_date), td(l.number), td(l.journal_code), td(l.label), td(l.account), td(num(l.debit) ? fmt(l.debit) : '', 'r'), td(num(l.credit) ? fmt(l.credit) : '', 'r'))), ...rows0(rows.length, 'Aucune écriture sur la période.'));
+        foot.replaceChildren(el('tr', { className: 'tot' }, td('Totaux', ''), td(''), td(''), td(''), td(''), td(fmt(rows.reduce((a, l) => a + num(l.debit), 0)), 'r'), td(fmt(rows.reduce((a, l) => a + num(l.credit), 0)), 'r'))); };
+      search.oninput = draw; draw();
+      const csv = () => downloadCsv([['Date', 'Pièce', 'Journal', 'Libellé', 'Compte', 'Débit', 'Crédit'], ...led.data.map((l) => [l.entry_date, l.number, l.journal_code, l.label, l.account, l.debit, l.credit])], 'journal-pole.csv');
+      return panel('Journal des écritures', el('div', { className: 'bar-top' }, search, el('button', { className: 'ghost', textContent: 'Exporter CSV', onclick: csv })),
+        el('div', { className: 'table-wrap tall' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Date', 'Pièce', 'Jnl', 'Libellé', 'Compte', 'Débit', 'Crédit'].map((h) => el('th', { textContent: h })))), out, foot)),
+        led.data.length >= 1000 ? el('p', { className: 'muted', textContent: 'Affichage limité à 1 000 lignes : réduisez la période.' }) : null);
+    }
+
+    async function gl() {
+      const tb = await sb.rpc('pole_trial_balance', { p_pole: pole, p_from: from, p_to: to });
+      if (tb.error) throw tb.error;
+      const pick = select(tb.data.map((x) => [x.account, `${x.account} · ${x.label}`]), acc || tb.data[0]?.account);
+      pick.ariaLabel = 'Compte'; pick.onchange = () => { location.hash = href('gl', { acc: pick.value }); };
+      if (!tb.data.length) return panel('Grand livre', empty0('Aucun compte mouvementé sur la période.'));
+      const cur = pick.value;
+      const r = await sb.rpc('pole_account_ledger', { p_pole: pole, p_account: cur, p_from: from, p_to: to });
+      if (r.error) throw r.error;
+      const rows = r.data.map((l) => el('tr', { className: l.seq === 0 ? 'open' : '' }, td(l.seq === 0 ? '' : l.entry_date), td(l.number), td(l.label), td(num(l.debit) ? fmt(l.debit) : '', 'r'), td(num(l.credit) ? fmt(l.credit) : '', 'r'), td(fmt(l.balance) + (num(l.balance) < 0 ? ' (C)' : num(l.balance) > 0 ? ' (D)' : ''), 'r')));
+      return panel('Grand livre par compte', el('div', { className: 'bar-top' }, pick), el('div', { className: 'table-wrap tall' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Date', 'Pièce', 'Libellé', 'Débit', 'Crédit', 'Solde'].map((h) => el('th', { textContent: h })))), el('tbody', {}, rows))));
+    }
+
+    async function balance() {
+      const tb = await sb.rpc('pole_trial_balance', { p_pole: pole, p_from: from, p_to: to });
+      if (tb.error) throw tb.error;
+      const D = (n) => (num(n) > 0 ? fmt(n) : ''), C = (n) => (num(n) < 0 ? fmt(-num(n)) : '');
+      const sum = (f) => tb.data.reduce((a, x) => a + num(f(x)), 0);
+      const ok = sum((x) => x.debit) === sum((x) => x.credit) && sum((x) => x.close_net) === 0;
+      const rows = tb.data.map((x) => el('tr', {}, td(x.account), td(x.label), td(D(x.open_net), 'r'), td(C(x.open_net), 'r'), td(num(x.debit) ? fmt(x.debit) : '', 'r'), td(num(x.credit) ? fmt(x.credit) : '', 'r'), td(D(x.close_net), 'r'), td(C(x.close_net), 'r')));
+      const posD = (f) => tb.data.reduce((a, x) => a + Math.max(num(f(x)), 0), 0), posC = (f) => tb.data.reduce((a, x) => a + Math.max(-num(f(x)), 0), 0);
+      const csv = () => downloadCsv([['Compte', 'Libellé', 'Report débit', 'Report crédit', 'Débit', 'Crédit', 'Solde débiteur', 'Solde créditeur'], ...tb.data.map((x) => [x.account, x.label, Math.max(num(x.open_net), 0), Math.max(-num(x.open_net), 0), x.debit, x.credit, Math.max(num(x.close_net), 0), Math.max(-num(x.close_net), 0)])], 'balance-pole.csv');
+      return panel('Balance générale du pôle', el('p', { className: ok ? 'good' : 'bad', textContent: ok ? '✔ Balance équilibrée (débit = crédit)' : '⚠ Déséquilibre détecté : contrôle requis' }),
+        el('div', { className: 'table-wrap tall' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Compte', 'Libellé', 'Report D', 'Report C', 'Mvts D', 'Mvts C', 'Solde D', 'Solde C'].map((h) => el('th', { textContent: h })))), el('tbody', {}, [...rows, ...rows0(rows.length, 'Aucun mouvement.')]),
+          el('tfoot', {}, el('tr', { className: 'tot' }, td('Totaux'), td(''), td(fmt(posD((x) => x.open_net)), 'r'), td(fmt(posC((x) => x.open_net)), 'r'), td(fmt(sum((x) => x.debit)), 'r'), td(fmt(sum((x) => x.credit)), 'r'), td(fmt(posD((x) => x.close_net)), 'r'), td(fmt(posC((x) => x.close_net)), 'r'))))),
+        el('div', { className: 'actions' }, el('button', { className: 'ghost', textContent: 'Exporter CSV', onclick: csv })));
+    }
+
+    async function resultat() {
+      const tb = await sb.rpc('pole_trial_balance', { p_pole: pole, p_from: from, p_to: to });
+      if (tb.error) throw tb.error;
+      const GRP = { 60: 'Achats et variations de stocks', 61: 'Transports', 62: 'Services extérieurs A', 63: 'Services extérieurs B', 64: 'Impôts et taxes', 65: 'Autres charges', 66: 'Charges de personnel', 67: 'Frais financiers', 68: 'Dotations aux amortissements', 69: 'Impôts sur le résultat',
+        70: 'Ventes', 71: 'Subventions d\'exploitation', 72: 'Production immobilisée', 73: 'Variations de stocks de produits', 75: 'Autres produits', 77: 'Revenus financiers', 78: 'Transferts de charges', 79: 'Reprises de provisions' };
+      const net = (x, cls) => (cls === '7' ? num(x.credit) - num(x.debit) : num(x.debit) - num(x.credit));
+      const block = (cls) => { const lines = tb.data.filter((x) => x.account[0] === cls && net(x, cls) !== 0), g = {};
+        lines.forEach((x) => { (g[x.account.slice(0, 2)] ||= []).push(x); });
+        const rows = Object.keys(g).sort().flatMap((k) => [el('tr', { className: 'grp' }, td(`${k} · ${GRP[k] || 'Autres'}`), td(fmt(g[k].reduce((a, x) => a + net(x, cls), 0)), 'r')), ...g[k].map((x) => el('tr', {}, td(`${x.account} ${x.label}`, 'indent'), td(fmt(net(x, cls)), 'r')))]);
+        return { rows, total: lines.reduce((a, x) => a + net(x, cls), 0) }; };
+      const P = block('7'), Ch = block('6'), res = P.total - Ch.total;
+      const t = (label, v, cls = '') => el('tr', { className: 'tot ' + cls }, td(label), td(fmt(v), 'r'));
+      return panel('Compte de résultat analytique du pôle', el('div', { className: 'kpis compact' }, el('div', { className: 'kpi' }, el('small', { textContent: 'Produits' }), el('b', { textContent: fmt(P.total) })), el('div', { className: 'kpi' }, el('small', { textContent: 'Charges' }), el('b', { textContent: fmt(Ch.total) })),
+          el('div', { className: 'kpi ' + (res < 0 ? 'bad' : 'good') }, el('small', { textContent: res < 0 ? 'Perte' : 'Bénéfice' }), el('b', { textContent: fmt(res) }))),
+        el('div', { className: 'table-wrap tall' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', { textContent: 'Poste (SYSCOHADA)' }), el('th', { textContent: 'Montant' }))), el('tbody', {}, [t('PRODUITS (classe 7)', P.total), ...P.rows, ...rows0(P.rows.length, 'Aucun produit.'), t('CHARGES (classe 6)', Ch.total), ...Ch.rows, ...rows0(Ch.rows.length, 'Aucune charge.'), t('RÉSULTAT NET DU PÔLE', res, res < 0 ? 'bad' : 'good')]))),
+        el('p', { className: 'muted', textContent: 'Résultat analytique du pôle. Le bilan et la liasse relèvent de la comptabilité générale de l\'entreprise (hub).' }));
+    }
+
+    async function treso() {
+      const [cs, mv] = await Promise.all([sb.rpc('pole_caisses', { p_pole: pole }), sb.rpc('pole_cash_moves', { p_pole: pole, p_from: from, p_to: to, p_limit: 1000 })]);
+      if (cs.error || mv.error) throw cs.error || mv.error;
+      const rows = cs.data.map((c) => { const m = mv.data.filter((x) => x.cash === c.name), inn = m.reduce((a, x) => a + num(x.debit), 0), out = m.reduce((a, x) => a + num(x.credit), 0);
+        return el('tr', {}, td(c.name), td(KIND[c.kind]), td(c.gl_account), td(fmt(inn), 'r'), td(fmt(out), 'r'), td(fmt(c.balance), 'r')); });
+      return panel('Situation de trésorerie du pôle', tbl(['Caisse / banque', 'Type', 'Compte', 'Entrées', 'Sorties', 'Solde actuel'], [...rows, ...rows0(rows.length, 'Aucune caisse.')]));
+    }
   }
 }
+const empty0 = (m) => el('p', { className: 'muted', textContent: m });

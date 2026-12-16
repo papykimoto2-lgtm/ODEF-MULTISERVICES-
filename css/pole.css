@@ -127,3 +127,15 @@ button:disabled{opacity:.45;cursor:not-allowed}
 tr.grp td{background:color-mix(in srgb,var(--navy,#0f3d5e) 8%,transparent);font-weight:600}
 .panel.sub{margin-top:1rem}
 .panel.sub h4{margin:.2rem 0 .6rem}
+
+/* J18 — sous-onglets comptables : une vue à la fois, tableaux à hauteur bornée */
+.tabs.sub{margin-top:0;box-shadow:none;background:transparent;padding:0 0 4px;gap:4px;overflow-x:auto;flex-wrap:nowrap}
+.tabs.sub .tab{white-space:nowrap;padding:6px 12px;font-size:.9rem}
+.inline.period{grid-template-columns:repeat(auto-fit,minmax(110px,max-content));align-items:center}
+.table-wrap.tall{max-height:min(62vh,640px);overflow:auto}
+.table-wrap.tall thead th{position:sticky;top:0;background:var(--card,#fff);z-index:1}
+.table-wrap.tall tfoot td{position:sticky;bottom:0;background:var(--card,#fff);font-weight:700}
+tr.tot td{font-weight:700;border-top:2px solid color-mix(in srgb,currentColor 25%,transparent)}
+tr.tot.good td{color:#15803d}tr.tot.bad td{color:#b91c1c}
+tr.open td{font-style:italic;color:var(--muted,#64748b)}
+td.indent{padding-left:1.6rem}
