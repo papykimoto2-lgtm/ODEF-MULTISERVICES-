@@ -1,4 +1,5 @@
 import { el, num, fmt, field, today, toast, downloadCsv, select, tidy } from '../ui.js';
+import * as v2 from './btp_v2.js';
 
 const KINDS = [['villa', 'Villa'], ['magasin', 'Magasin'], ['immeuble', 'Immeuble'], ['renovation', 'Rénovation'], ['autre', 'Autre']];
 const STATUS = [['devis', 'Devis'], ['en_cours', 'En cours'], ['suspendu', 'Suspendu'], ['termine', 'Terminé'], ['annule', 'Annulé']];
@@ -41,7 +42,11 @@ export async function mount(root, { sb, level }) {
       if (!list.children.length) list.append(el('p', { textContent: 'Aucun chantier.' }));
     };
     q.oninput = draw;
-    body.replaceChildren(el('div', { className: 'bar-top' }, q, canWrite && el('button', { textContent: '+ Chantier', onclick: newProject })), list);
+    const ts = canDelProject ? (await sb.from('tenant_settings').select('btp_retention_rate').maybeSingle()).data : null;
+    const rateIn = el('input', { type: 'number', min: 0, max: 20, step: 0.5, value: ts?.btp_retention_rate ?? 5, style: 'width:5rem' });
+    const rateBar = ts && el('div', { className: 'inline' }, el('label', {}, 'Retenue de garantie par défaut % ', rateIn),
+      el('button', { className: 'ghost sm', textContent: 'Enregistrer', onclick: async () => { const { error: e } = await sb.rpc('btp_set_default_retention', { p_rate: num(rateIn.value) }); e ? fail(e) : toast('Taux par défaut enregistré'); } }));
+    body.replaceChildren(el('div', { className: 'bar-top' }, q, canWrite && el('button', { textContent: '+ Chantier', onclick: newProject })), rateBar, list);
     draw();
   }
 
@@ -71,7 +76,7 @@ export async function mount(root, { sb, level }) {
     body.replaceChildren(form);
   }
 
-  async function projectView(id) {
+  async function projectView(id, tab = 'synth') {
     const [p, ph, ex] = await Promise.all([
       sb.from('btp_project_summary').select('*').eq('id', id).single(),
       sb.from('btp_phases').select('*').eq('project_id', id).order('sort'),
@@ -122,9 +127,22 @@ export async function mount(root, { sb, level }) {
         } }))))));
 
     const pct = pr.budget > 0 ? Math.round((spent / pr.budget) * 100) : 0;
+    let v2data = null;
+    try { v2data = await v2.loadProject(sb, id); } catch (er) { return fail(er); }
+    const reload = () => projectView(id, tab);
+    const ctx = { sb, canWrite, level, fail, reload, pr: v2data.pr, fin: v2data.fin, phases: v2data.phases };
+    const TABS = [['synth', 'Synthèse'], ['sit', 'Situations'], ['sub', 'Sous-traitants'], ['log', 'Journal'], ['plan', 'Planning'], ['rec', 'Réception']];
+    const tabBar = el('nav', { className: 'tabs' }, TABS.map(([k, l]) => el('button', { className: 'tab' + (k === tab ? ' on' : ''), textContent: l, onclick: () => projectView(id, k) })));
+    if (tab !== 'synth') {
+      const panel = { sit: v2.situationsPanel, sub: v2.subcontractPanel, log: v2.logPanel, plan: async (c) => v2.planningPanel(c), rec: v2.receptionPanel }[tab];
+      let content;
+      try { content = await panel(ctx); } catch (er) { return fail(er); }
+      body.replaceChildren(el('button', { className: 'ghost', textContent: '← Chantiers', onclick: projectsView }), el('h2', { textContent: `${pr.code} · ${pr.name}` }), tabBar, v2.financeKpis(v2data.pr, v2data.fin), content);
+      return;
+    }
     body.replaceChildren(
       el('button', { className: 'ghost', textContent: '← Chantiers', onclick: projectsView }),
-      el('h2', { textContent: `${pr.code} · ${pr.name}` }),
+      el('h2', { textContent: `${pr.code} · ${pr.name}` }), tabBar, v2.financeKpis(v2data.pr, v2data.fin),
       el('p', { textContent: `${pr.client_name || '—'} ${pr.client_phone ? '· ' + pr.client_phone : ''} ${pr.site_address ? '· ' + pr.site_address : ''}` }),
       field('Statut', statusSel),
       el('div', { className: 'kpis' },
@@ -228,6 +246,11 @@ export async function mount(root, { sb, level }) {
       totals, field('Notes', f.notes),
       el('div', { className: 'actions' }, canWrite && el('button', { type: 'submit', textContent: 'Enregistrer' }),
         el('button', { type: 'button', className: 'ghost', textContent: 'Imprimer / PDF', onclick: () => print() }),
+        canWrite && id && !q.project_id && ['envoye', 'accepte'].includes(q.status) && el('button', { type: 'button', textContent: 'Créer le chantier', onclick: async () => {
+          if (!confirm('Créer le chantier depuis ce devis (budget = débours, marché = prix HT) ?')) return;
+          const { data: pid, error } = await sb.rpc('btp_accept_quote', { p_quote: id });
+          error ? fail(error) : (toast('Chantier créé'), projectView(pid, 'sit'));
+        } }),
         canWrite && id && el('button', { type: 'button', className: 'danger', textContent: 'Supprimer', onclick: async () => {
           if (!confirm('Supprimer ce devis ?')) return;
           const { error } = await sb.from('btp_quotes').delete().eq('id', id);
