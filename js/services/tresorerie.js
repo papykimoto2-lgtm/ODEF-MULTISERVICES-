@@ -6,7 +6,7 @@ const GL = { caisse: '571', banque: '521', mobile_money: '54' };
 
 export async function mount(root, { sb, acctWrite: admin }) {
   const fail = (e) => toast(e?.message || 'Erreur', true);
-  const act = async (p, ok, after) => { const { error } = await p; error ? fail(error) : (toast(ok), after()); };
+  const act = async (p, ok, after) => { const { data, error } = await p; error ? fail(error) : (toast(data === null && /^(Opération|Transfert)/.test(ok) ? 'Validation requise : demande envoyée. Refaites la saisie identique après approbation.' : ok), after()); };
   const body = tidy(el('div')); root.replaceChildren(body);
 
   async function main() {
@@ -18,16 +18,16 @@ export async function mount(root, { sb, acctWrite: admin }) {
     const o = { kind: select([['encaissement', 'Encaissement'], ['decaissement', 'Décaissement']], 'decaissement'), cash: cashSel(), amount: el('input', { type: 'number', min: 1, step: 1, required: true }),
       date: el('input', { type: 'date', value: today(), required: true }), label: el('input', { required: true, minLength: 2, maxLength: 200, placeholder: 'Libellé' }),
       account: select((acc.data || []).map((a) => [a.number, `${a.number} ${a.label}`]), '605'), pole: select([['', '— Pôle —'], ...MODULES.map((m) => [m.code, m.label])], '') };
-    const t = { from: cashSel(), to: cashSel(), amount: el('input', { type: 'number', min: 1, step: 1, required: true }), date: el('input', { type: 'date', value: today(), required: true }) };
+    const t = { why: el('input', { required: true, minLength: 3, maxLength: 200, placeholder: 'Motif du virement' }), from: cashSel(), to: cashSel(), amount: el('input', { type: 'number', min: 1, step: 1, required: true }), date: el('input', { type: 'date', value: today(), required: true }) };
     const n = { name: el('input', { required: true, minLength: 2, maxLength: 80 }), kind: select(Object.entries(KIND), 'banque') };
     body.replaceChildren(
       el('div', { className: 'kpis' }, el('div', { className: 'kpi' }, el('small', { textContent: 'Trésorerie totale' }), el('b', { textContent: fmt(total) })),
         ...c.data.map((x) => el('button', { className: 'kpi', onclick: () => movements(x) }, el('small', { textContent: `${x.name} (${KIND[x.kind]} · ${x.gl_account})` }), el('b', { textContent: fmt(x.balance) })))),
       admin && el('form', { className: 'form', onsubmit: (e) => { e.preventDefault(); act(sb.rpc('acct_cash_operation', { p_kind: o.kind.value, p_cash: o.cash.value, p_amount: num(o.amount.value), p_date: o.date.value, p_label: o.label.value.trim(), p_account: o.account.value, p_pole: o.pole.value || null, p_project: null, p_party: null }), 'Opération enregistrée', main); } },
         el('h3', { textContent: 'Opération de caisse / banque' }), el('div', { className: 'grid3' }, field('Type', o.kind), field('Compte', o.cash), field('Montant', o.amount)),
-        el('div', { className: 'grid3' }, field('Date', o.date), field('Compte de contrepartie', o.account), field('Pôle (si charge/produit)', o.pole)), field('Libellé', o.label), el('button', { type: 'submit', textContent: 'Enregistrer' })),
-      admin && el('form', { className: 'form', onsubmit: (e) => { e.preventDefault(); act(sb.rpc('acct_cash_transfer', { p_from: t.from.value, p_to: t.to.value, p_amount: num(t.amount.value), p_date: t.date.value, p_label: '' }), 'Transfert enregistré', main); } },
-        el('h3', { textContent: 'Virement interne' }), el('div', { className: 'grid3' }, field('De', t.from), field('Vers', t.to), field('Montant', t.amount)), field('Date', t.date), el('button', { type: 'submit', textContent: 'Transférer' })),
+        el('div', { className: 'grid3' }, field('Date', o.date), field('Compte de contrepartie', o.account), field('Pôle (si charge/produit)', o.pole)), field('Libellé / motif', o.label), el('button', { type: 'submit', textContent: 'Enregistrer' })),
+      admin && el('form', { className: 'form', onsubmit: (e) => { e.preventDefault(); act(sb.rpc('acct_cash_transfer', { p_from: t.from.value, p_to: t.to.value, p_amount: num(t.amount.value), p_date: t.date.value, p_label: t.why.value.trim() }), 'Transfert enregistré', main); } },
+        el('h3', { textContent: 'Virement interne' }), el('div', { className: 'grid3' }, field('De', t.from), field('Vers', t.to), field('Montant', t.amount)), field('Date', t.date), field('Motif', t.why), el('button', { type: 'submit', textContent: 'Transférer' })),
       admin && el('form', { className: 'inline', onsubmit: (e) => { e.preventDefault(); act(sb.from('acct_cash_accounts').insert({ name: n.name.value.trim(), kind: n.kind.value, gl_account: GL[n.kind.value] }), 'Compte créé', main); } },
         n.name, n.kind, el('button', { type: 'submit', textContent: '+ Compte de trésorerie' })),
       el('h3', { textContent: 'Prévisions (8 semaines, créances et dettes ouvertes par échéance)' }),

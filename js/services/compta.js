@@ -45,7 +45,7 @@ export async function mount(root, { sb, acctWrite: admin }) {
       if (j.value) q = q.eq('journal_code', j.value); const { data, error } = await q; if (error) return fail(error);
       out.replaceChildren(...data.map((e) => el('div', { className: 'row' }, el('strong', { textContent: `${e.number} · ${e.entry_date} · ${e.label}` }),
         el('small', { textContent: e.acct_lines.map((l) => `${l.account} ${l.debit > 0 ? 'D ' + fmt(l.debit) : 'C ' + fmt(l.credit)}${l.pole ? ' [' + l.pole + ']' : ''}`).join('  |  ') }),
-        admin && !e.source_type && !e.reversal_of && el('div', { className: 'actions' }, el('button', { className: 'ghost sm', textContent: 'Contre-passer', onclick: () => { const why = prompt('Motif de la contre-passation :'); if (why === null) return;
+        admin && !e.source_type && !e.reversal_of && el('div', { className: 'actions' }, el('button', { className: 'ghost sm', textContent: 'Contre-passer', onclick: () => { const why = prompt('Motif de la contre-passation (obligatoire) :'); if (!why?.trim()) return;
           act(sb.rpc('acct_reverse', { p_entry: e.id, p_date: today(), p_reason: why }), 'Contre-passation passée', load); } })))));
     }
     body.replaceChildren(field('Journal', j), out); load();
