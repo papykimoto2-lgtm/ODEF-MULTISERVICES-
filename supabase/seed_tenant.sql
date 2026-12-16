@@ -8,3 +8,18 @@ with t as (
 )
 insert into public.profiles (id, tenant_id, full_name, role)
 select ':uid'::uuid, id, 'Administrateur', 'owner' from t;
+
+-- Règles de validation par défaut (paramétrables ensuite dans l'application)
+select public.seed_default_rules(id) from public.tenants where slug = 'odef';
+
+-- Catalogue matériaux initial
+select public.seed_materiaux_catalog(id) from public.tenants where slug = 'odef';
+
+-- Comptabilité (plan SYSCOHADA socle, journaux, exercice courant, caisse/banque)
+select public.seed_compta(id) from public.tenants where slug = 'odef';
+
+-- CRM : pipeline commercial par défaut (9 étapes, configurables ensuite)
+select public.seed_crm(id) from public.tenants where slug = 'odef';
+
+-- Profils de poste (17 profils types)
+select public.seed_job_profiles(id) from public.tenants where slug = 'odef';

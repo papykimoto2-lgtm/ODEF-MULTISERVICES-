@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Non-régression SQL : BD fraîche par suite, schéma complet, échec si FAIL/ERROR ou OK sous le seuil.
+# Usage : PGHOST=… PGPORT=… PGUSER=… tests/run_sql.sh [suite…]   (défaut : toutes)
+set -u
+cd "$(dirname "$0")/.."
+DIST=supabase/dist/all_0001_0014.sql
+declare -A MIN=([t14_btp_v2]=35 [t15_profils_perimetre]=29 [t16_tracabilite]=33 [t17_securite_schema]=18)
+SUITES=("${@:-t14_btp_v2 t15_profils_perimetre t16_tracabilite t17_securite_schema}")
+read -ra SUITES <<<"${SUITES[*]}"
+cmp -s "$DIST" <(cat supabase/migrations/0*.sql) || { echo "FAIL dist != migrations"; exit 1; }
+rc=0
+for s in "${SUITES[@]}"; do
+  db="erp_${s%%_*}_$$"
+  psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
+  P="psql -qX -d $db -v ON_ERROR_STOP=1"
+  out=$( { $P -f tests/sql/00_platform.sql && $P -f "$DIST"; } 2>&1 ) || { echo "FAIL $s : chargement schéma"; echo "$out" | tail -5; rc=1; psql -qX -d postgres -c "drop database $db" >/dev/null; continue; }
+  log=$(psql -qX -d "$db" -f "tests/sql/$s.sql" 2>&1)
+  ok=$(grep -c 'NOTICE:  OK' <<<"$log"); ko=$(grep -c 'NOTICE:  FAIL' <<<"$log"); er=$(grep -c 'ERROR' <<<"$log")
+  st=PASS; { [ "$ko" -gt 0 ] || [ "$er" -gt 0 ] || [ "$ok" -lt "${MIN[$s]}" ]; } && { st=FAIL; rc=1; echo "$log" | grep -E 'FAIL|ERROR' | head -10; }
+  echo "$st $s OK=$ok FAIL=$ko ERR=$er (min ${MIN[$s]})"
+  psql -qX -d postgres -c "drop database $db" >/dev/null
+done
+exit $rc
