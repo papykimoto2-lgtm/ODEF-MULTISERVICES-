@@ -139,3 +139,10 @@ tr.tot td{font-weight:700;border-top:2px solid color-mix(in srgb,currentColor 25
 tr.tot.good td{color:#15803d}tr.tot.bad td{color:#b91c1c}
 tr.open td{font-style:italic;color:var(--muted,#64748b)}
 td.indent{padding-left:1.6rem}
+
+/* Devis depuis un plan */
+.planbox{border:1px solid var(--line,#d0d7de);border-radius:8px;background:#fff;margin:.6rem 0;max-height:360px;overflow:hidden}
+.planview{display:block;width:100%;height:340px}
+.table-wrap.tall{max-height:380px;overflow:auto}
+.inline.wrap{display:flex;flex-wrap:wrap;gap:.8rem;align-items:end}
+.planbox ~ .table-wrap select{min-width:10rem}
