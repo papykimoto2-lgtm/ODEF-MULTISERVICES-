@@ -20,3 +20,9 @@
 | 16 IA | à venir (assistive, jamais décisionnelle) | — |
 
 Règles appliquées : aucune révision écrasée ni supprimée ; métré validé figé (nouvelle révision) ; quantité réalisée sans justification refusée ; décisions (validation, approbation, imprévu) par procédure serveur avec niveau requis ; audit sur toutes les tables ; RLS par chantier.
+
+## Bibliothèque d'ouvrages (J22, migration 0019)
+
+- Écran `#/bibliotheque` : ouvrages types, composants (matériaux, main-d'œuvre, matériel, sous-traitance), déboursé sec unitaire calculé.
+- Validation technique (responsable+) : l'élément est ensuite figé côté serveur (trigger `btp_lib_lock`). Évolution = `btp_lib_duplicate` (copie non validée, code unique).
+- DQE : « Depuis la bibliothèque » appelle `btp_work_from_library` (déboursés recalculés par le serveur ; seuls les éléments validés sont acceptés).
