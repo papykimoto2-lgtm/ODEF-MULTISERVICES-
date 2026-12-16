@@ -6,7 +6,7 @@
 | 01 Métrés : formules, révisions, justification | **J15** | `btp_measures` (n×L×l×h, révision, validation) |
 | 01 Bibliothèque d'ouvrages (sans dosage imposé, validation technique) | **J15** (SQL + `btp_work_from_library`) ; écran à venir | `btp_lib_items`, `btp_lib_components` |
 | 02 Devis / DQE / BPU, Montant = Qté × PU, décomposition | **J15** | `btp_lots`, `btp_works`, `btp_dqe_summary` |
-| 02 Avenants, ordres de service, DPGF | à venir | — |
+| 02 Avenants, ordres de service, DPGF | fait (J24) | migration 0020 |
 | 03 Planification : phases, Gantt | J14 ; dépendances/chemin critique à venir | `btp_phases` |
 | 03 Imprévus (cause, responsable, coût, délai, mesure, validation direction) | **J15** | `btp_incidents`, `btp_incident_decide` |
 | 04 Chantiers, journal, réception | J10/J14 | — |
@@ -26,3 +26,8 @@ Règles appliquées : aucune révision écrasée ni supprimée ; métré validé
 - Écran `#/bibliotheque` : ouvrages types, composants (matériaux, main-d'œuvre, matériel, sous-traitance), déboursé sec unitaire calculé.
 - Validation technique (responsable+) : l'élément est ensuite figé côté serveur (trigger `btp_lib_lock`). Évolution = `btp_lib_duplicate` (copie non validée, code unique).
 - DQE : « Depuis la bibliothèque » appelle `btp_work_from_library` (déboursés recalculés par le serveur ; seuls les éléments validés sont acceptés).
+
+## 02 — Avenants, OS, DPGF (J24)
+- Avenant : brouillon → soumis (rang 2) → approuvé/refusé (rang 3). Approuvé = marché et date de fin révisés par procédure. Plus-value : validation selon seuil (`depense_exceptionnelle`). Refus : motif obligatoire.
+- OS numérotés, non modifiables ni supprimables ; accusé de réception unique. Démarrage/arrêt/reprise pilotent le statut du chantier ; modification exige un avenant approuvé.
+- DPGF : vue `btp_dpgf` par lot, export CSV/PDF, écart avec marché révisé.
