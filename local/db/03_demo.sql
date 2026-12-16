@@ -2,11 +2,13 @@
 insert into auth.users (id, email, encrypted_password) values
  ('d0000000-0000-0000-0000-000000000001', 'direction@odef.demo',  extensions.crypt('Demo-Odef-2026', extensions.gen_salt('bf'))),
  ('d0000000-0000-0000-0000-000000000002', 'manager@odef.demo',    extensions.crypt('Demo-Odef-2026', extensions.gen_salt('bf'))),
- ('d0000000-0000-0000-0000-000000000003', 'commercial@odef.demo', extensions.crypt('Demo-Odef-2026', extensions.gen_salt('bf')));
+ ('d0000000-0000-0000-0000-000000000003', 'commercial@odef.demo', extensions.crypt('Demo-Odef-2026', extensions.gen_salt('bf'))),
+ ('d0000000-0000-0000-0000-000000000004', 'chantier@odef.demo',   extensions.crypt('Demo-Odef-2026', extensions.gen_salt('bf'))),
+ ('d0000000-0000-0000-0000-000000000005', 'comptable@odef.demo',  extensions.crypt('Demo-Odef-2026', extensions.gen_salt('bf')));
 with t as (insert into public.tenants (name, slug) values ('ODEF Multiservices (démo)', 'odef') returning id),
  m as (insert into public.tenant_modules (tenant_id, module_code) select t.id, code from t, public.modules returning tenant_id)
 insert into public.profiles (id, tenant_id, full_name, role)
-select u.id, t.id, u.n, u.r from t, (values ('d0000000-0000-0000-0000-000000000001'::uuid, 'Direction ODEF', 'owner'), ('d0000000-0000-0000-0000-000000000002', 'Manager ODEF', 'manager'), ('d0000000-0000-0000-0000-000000000003', 'Commercial ODEF', 'user')) u(id, n, r);
+select u.id, t.id, u.n, u.r from t, (values ('d0000000-0000-0000-0000-000000000001'::uuid, 'Direction ODEF', 'owner'), ('d0000000-0000-0000-0000-000000000002', 'Manager ODEF', 'manager'), ('d0000000-0000-0000-0000-000000000003', 'Commercial ODEF', 'user'), ('d0000000-0000-0000-0000-000000000004', 'Chef de chantier ODEF', 'user'), ('d0000000-0000-0000-0000-000000000005', 'Comptable ODEF', 'user')) u(id, n, r);
 insert into public.user_modules (user_id, module_code, level) select 'd0000000-0000-0000-0000-000000000002', code, 'write' from public.modules;
 insert into public.user_modules (user_id, module_code, level) values ('d0000000-0000-0000-0000-000000000003', 'btp', 'read'), ('d0000000-0000-0000-0000-000000000003', 'materiaux', 'read');
 select public.seed_default_rules(id), public.seed_materiaux_catalog(id), public.seed_compta(id), public.seed_crm(id) from public.tenants where slug = 'odef';
@@ -58,3 +60,10 @@ select public.btp_set_subcontract_status(id, 'actif') from public.btp_subcontrac
 select public.btp_pay_subcontract(id, 1500000, current_date - 5, 'Acompte 1') from public.btp_subcontracts;
 insert into public.btp_site_log (project_id, log_date, weather, workers, work_done, incidents) select p.id, current_date - n, w, 14 - n, 'Élévation murs R+1, ferraillage dalle', case when n = 1 then 'Livraison ciment en retard de 2 h' end
   from public.btp_projects p, (values (1, 'pluie'), (2, 'soleil'), (3, 'nuageux')) v(n, w) where p.name like 'Résidence%';
+
+-- Profils de poste (J11) : chef de chantier (périmètre restreint) et comptable
+select set_config('request.jwt.claims', '{"sub":"d0000000-0000-0000-0000-000000000001","role":"authenticated"}', false);
+select public.seed_job_profiles(id) from public.tenants where slug = 'odef';
+select public.assign_job_profile('d0000000-0000-0000-0000-000000000004', (select id from public.job_profiles where code = 'chef_chantier'), 'Démo');
+select public.assign_job_profile('d0000000-0000-0000-0000-000000000005', (select id from public.job_profiles where code = 'comptable'), 'Démo');
+select public.btp_set_member((select id from public.btp_projects where name like 'Villa%'), 'd0000000-0000-0000-0000-000000000004', true);
