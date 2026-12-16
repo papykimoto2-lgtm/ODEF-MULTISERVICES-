@@ -9,7 +9,7 @@ Projet « ODEF MULTISERVICE » (`dawn-poetry-08576747`, branche `production`) : 
 - Rôles Data API : `authenticated` (créé par Neon), `anonymous` (aucun accès). Pas de « default grants » Neon : les `revoke`/`grant` des migrations font foi.
 
 ## Chargement / rechargement
-`NEON_URL=… node neon/load.mjs neon/01_platform_neon.sql supabase/dist/all_0001_0013.sql` (Data API activée **avant** : elle crée le rôle `authenticated`).
+`NEON_URL=… node neon/load.mjs neon/01_platform_neon.sql supabase/dist/all_0001_0014.sql` (Data API activée **avant** : elle crée le rôle `authenticated`).
 
 ## Premier administrateur
 1. Créer le compte (Neon Auth : `POST …/auth/sign-up/email`, ou console Neon → Auth).
