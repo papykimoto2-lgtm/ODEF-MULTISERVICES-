@@ -7,7 +7,7 @@ const rd = (p) => readFileSync(join(R, p), 'utf8');
 const walk = (d, o = []) => { for (const f of readdirSync(join(R, d))) { const p = d + '/' + f; statSync(join(R, p)).isDirectory() ? walk(p, o) : o.push(p); } return o; };
 
 test('aucun secret dans le code livré', () => {
-  const fichiers = [...walk('js'), ...walk('css'), 'index.html', 'sw.js', 'manifest.webmanifest', 'vercel.json', ...walk('neon'), ...walk('tests'), ...walk('docs'), ...walk('.github')];
+  const fichiers = [...walk('js'), ...walk('btp'), ...walk('css'), 'index.html', 'sw.js', 'manifest.webmanifest', 'vercel.json', ...walk('neon'), ...walk('tests'), ...walk('docs'), ...walk('.github')];
   const motifs = [/service_role/i, /sb_secret_/, /eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\./, /postgres(ql)?:\/\/[^\s:@]+:[^\s@]+@/, /npg_[A-Za-z0-9]{8,}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/];
   for (const f of fichiers) {
     const t = rd(f);
@@ -44,7 +44,7 @@ test('sw.js : tous les fichiers pré-cachés existent', () => {
 
 test('sw.js : couvre tous les modules JS', () => {
   const sw = rd('sw.js');
-  for (const f of [...walk('js')]) assert.ok(sw.includes("'" + f + "'"), 'non pré-caché : ' + f);
+  for (const f of [...walk('js'), ...walk('btp')]) assert.ok(sw.includes("'" + f + "'"), 'non pré-caché : ' + f);
 });
 
 test('dist == concaténation des migrations', () => {
