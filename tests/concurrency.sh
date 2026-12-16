@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Concurrence : deux sessions affectent la même personne le même jour ; une seule doit réussir.
+# Usage : PGHOST=… PGPORT=… PGUSER=… tests/concurrency.sh
+set -u
+cd "$(dirname "$0")/.."
+db="erp_conc_$$"
+psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
+trap 'psql -qX -d postgres -c "drop database $db" >/dev/null' EXIT
+P="psql -qX -d $db -v ON_ERROR_STOP=1"
+{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0022.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
+$P >/dev/null <<'SQL'
+insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000002','m@t.test','x');
+insert into tenants(id,name,slug) values ('aaaaaaaa-0000-0000-0000-000000000001','ODEF','odef');
+insert into tenant_modules select id,'transport' from tenants;
+insert into profiles(id,tenant_id,role,full_name) values ('00000000-0000-0000-0000-000000000002','aaaaaaaa-0000-0000-0000-000000000001','manager','M');
+insert into user_modules values ('00000000-0000-0000-0000-000000000002','transport','write');
+grant usage on schema public to authenticated;
+insert into trp_vehicles(tenant_id,plate,name,kind,capacity_t) values ('aaaaaaaa-0000-0000-0000-000000000001','1111 AA 01','V1','camion',5),('aaaaaaaa-0000-0000-0000-000000000001','2222 AA 01','V2','camion',5);
+insert into trp_drivers(tenant_id,name,licence_expiry,medical_expiry) values ('aaaaaaaa-0000-0000-0000-000000000001','Chauffeur','2099-01-01','2099-01-01'),('aaaaaaaa-0000-0000-0000-000000000001','Aide','2099-01-01','2099-01-01');
+insert into parties(tenant_id,name,roles) values ('aaaaaaaa-0000-0000-0000-000000000001','Client','{client}');
+insert into trp_trips(tenant_id,vehicle_id,driver_id,customer_id,trip_date,origin,destination,cargo,price)
+  select 'aaaaaaaa-0000-0000-0000-000000000001'::uuid, (select id from trp_vehicles where plate='1111 AA 01'), null::uuid, (select id from parties limit 1), current_date, 'Abidjan','Bouake','Sacs',1
+  union all select 'aaaaaaaa-0000-0000-0000-000000000001'::uuid, (select id from trp_vehicles where plate='2222 AA 01'), null::uuid, (select id from parties limit 1), current_date, 'Abidjan','Daloa','Sacs',1;
+SQL
+run() { # $1 = trip destination ; pg_sleep dans la transaction pour forcer le chevauchement
+  psql -qXAt -d $db -v ON_ERROR_STOP=0 <<SQL 2>&1
+set role authenticated;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","role":"authenticated"}',false);
+begin;
+select public.trp_crew_set((select id from public.trp_trips where destination='$1'), (select id from public.trp_drivers where name='Aide'), 'manutentionnaire');
+select pg_sleep(1.5);
+commit;
+SQL
+}
+run Bouake > /tmp/conc_a.$$ & run Daloa > /tmp/conc_b.$$ & wait
+n=$(psql -qXAt -d $db -c "select count(*) from trp_trip_crew")
+rm -f /tmp/conc_a.$$ /tmp/conc_b.$$
+if [ "$n" = 1 ]; then echo "PASS concurrence : 1 affectation sur 2 tentatives simultanées"; else echo "FAIL concurrence : $n affectations (attendu 1)"; exit 1; fi

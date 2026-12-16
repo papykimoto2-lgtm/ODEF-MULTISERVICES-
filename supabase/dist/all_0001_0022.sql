@@ -5613,11 +5613,12 @@ alter table public.trp_vehicles
 alter table public.trp_vehicles alter column kind set default 'camion_benne';
 create or replace function public.trp_set_vehicle_status(p_id uuid, p_status text) returns void language plpgsql security definer set search_path = '' as $$
 begin
-  if not public.has_module('transport', 'write') then raise exception 'droit insuffisant'; end if;
+  perform public.trp_chk(2);
   if p_status not in ('disponible','reserve','maintenance','immobilise','hors_service') then raise exception 'statut invalide'; end if;
+  perform 1 from public.trp_vehicles where id = p_id and tenant_id = public.auth_tenant() for update;
+  if not found then raise exception 'véhicule introuvable'; end if;
   if exists (select 1 from public.trp_trips where vehicle_id = p_id and tenant_id = public.auth_tenant() and status = 'en_cours') then raise exception 'véhicule en mission'; end if;
   update public.trp_vehicles set status = p_status where id = p_id and tenant_id = public.auth_tenant();
-  if not found then raise exception 'véhicule introuvable'; end if;
 end $$;
 grant update (fleet_no, brand, model, year, ownership, volume_m3, axles, fuel_type, odometer_km, engine_hours, condition, registration_expiry, permit_expiry, photo_path) on public.trp_vehicles to authenticated;
 drop view public.trp_vehicle_view;
@@ -5660,12 +5661,12 @@ create table public.trp_trip_crew (
 create function public.trp_crew_guard() returns trigger language plpgsql security definer set search_path = '' as $$
 declare t public.trp_trips; d public.trp_drivers;
 begin
+  select * into d from public.trp_drivers where id = new.driver_id and tenant_id = new.tenant_id and active for update;   -- verrou : sérialise les affectations de la personne
+  if not found then raise exception 'personne introuvable ou inactive'; end if;
   select * into t from public.trp_trips where id = new.trip_id and tenant_id = new.tenant_id;
-  if t.status not in ('planifie','en_cours') then raise exception 'équipage : voyage planifié ou en cours uniquement'; end if;
-  select * into d from public.trp_drivers where id = new.driver_id and tenant_id = new.tenant_id;
-  if not d.active then raise exception 'personne inactive'; end if;
-  if d.licence_expiry is not null and new.role = 'conducteur' and d.licence_expiry < t.trip_date then raise exception 'permis expiré à la date du voyage'; end if;
-  if d.medical_expiry is not null and d.medical_expiry < t.trip_date then raise exception 'visite médicale expirée à la date du voyage'; end if;
+  if not found or t.status not in ('planifie','en_cours') then raise exception 'équipage : voyage planifié ou en cours uniquement'; end if;
+  if new.role = 'conducteur' and (d.licence_expiry is null or d.licence_expiry < t.trip_date) then raise exception 'permis absent ou expiré à la date du voyage'; end if;
+  if d.medical_expiry is null or d.medical_expiry < t.trip_date then raise exception 'visite médicale absente ou expirée à la date du voyage'; end if;
   if t.driver_id = new.driver_id or exists (select 1 from public.trp_trips x where x.driver_id = new.driver_id and x.id <> t.id and x.trip_date = t.trip_date and x.status in ('planifie','en_cours') and x.tenant_id = t.tenant_id)
      or exists (select 1 from public.trp_trip_crew c join public.trp_trips x on x.id = c.trip_id where c.driver_id = new.driver_id and c.trip_id <> t.id and x.trip_date = t.trip_date and x.status in ('planifie','en_cours') and c.tenant_id = t.tenant_id) then
     raise exception 'personne déjà affectée à cette date'; end if;
@@ -5681,10 +5682,16 @@ create table public.trp_trip_docs (
   kind text not null check (kind in ('ordre_mission','bon_chargement','bon_livraison','lettre_voiture','bordereau','controle_vehicule','rapport_mission','justificatif_peage','justificatif_carburant')),
   number text not null, payload jsonb not null default '{}'::jsonb,
   issued_by uuid default auth.uid(), issued_at timestamptz not null default now(),
-  foreign key (trip_id, tenant_id) references public.trp_trips(id, tenant_id) on delete cascade,
+  foreign key (trip_id, tenant_id) references public.trp_trips(id, tenant_id) on delete restrict,
   unique (tenant_id, number)
 );
 create index on public.trp_trip_docs (tenant_id, trip_id);
+create function public.trp_trip_nodelete_docs() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if exists (select 1 from public.trp_trip_docs where trip_id = old.id and tenant_id = old.tenant_id) then raise exception 'voyage documenté : annuler au lieu de supprimer'; end if;
+  return old;
+end $$;
+create trigger trp_trips_nodelete_docs before delete on public.trp_trips for each row execute function public.trp_trip_nodelete_docs();
 create function public.trp_doc_immutable() returns trigger language plpgsql set search_path = '' as $$
 begin raise exception 'document émis : non modifiable ni supprimable'; end $$;
 create trigger trp_doc_immutable before update or delete on public.trp_trip_docs for each row execute function public.trp_doc_immutable();
@@ -5712,6 +5719,41 @@ begin
   n := pre || '-' || yy || '-' || lpad(public.acct_next(public.auth_tenant(), pre || '-' || yy)::text, 4, '0');
   insert into public.trp_trip_docs(trip_id, kind, number, payload) values (p_trip, p_kind, n, snap);
   return n;
+end $$;
+
+-- Planification : mêmes contrôles, verrous de ligne véhicule/chauffeur, permis obligatoire
+create or replace function public.trp_order_dispatch(p_id uuid, p_vehicle uuid, p_driver uuid, p_date date, p_override boolean default false) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare o public.trp_orders; v public.trp_vehicles; d public.trp_drivers; v_trip uuid; v_from text; v_to text; v_price numeric; v_date date := coalesce(p_date, current_date);
+begin
+  perform public.trp_chk(2);
+  select * into o from public.trp_orders where id = p_id and tenant_id = public.auth_tenant() for update;
+  if not found then raise exception 'commande introuvable'; end if;
+  if o.status not in ('confirme','planifie') then raise exception 'commande à confirmer avant planification'; end if;
+  select * into v from public.trp_vehicles where id = p_vehicle and tenant_id = o.tenant_id and active for update;   -- verrou anti-double affectation
+  if not found then raise exception 'véhicule introuvable'; end if;
+  if v.status in ('maintenance','hors_service') then raise exception 'véhicule indisponible (%)', v.status; end if;
+  if v.insurance_expiry is not null and v.insurance_expiry < v_date then raise exception 'assurance du véhicule expirée à la date du voyage'; end if;
+  if v.inspection_expiry is not null and v.inspection_expiry < v_date then raise exception 'visite technique expirée à la date du voyage'; end if;
+  if o.weight_kg is not null and v.capacity_t is not null and o.weight_kg > v.capacity_t * 1000 then
+    if not (p_override and public.auth_rank() >= 3) then raise exception 'charge (% kg) supérieure à la capacité du véhicule (% kg)', o.weight_kg, v.capacity_t * 1000; end if;
+  end if;
+  if exists (select 1 from public.trp_trips where vehicle_id = p_vehicle and trip_date = v_date and status in ('planifie','en_cours') and tenant_id = o.tenant_id) then raise exception 'véhicule déjà affecté à cette date'; end if;
+  if p_driver is not null then
+    select * into d from public.trp_drivers where id = p_driver and tenant_id = o.tenant_id and active for update;
+    if not found then raise exception 'chauffeur introuvable'; end if;
+    if d.licence_expiry is null or d.licence_expiry < v_date then raise exception 'permis du chauffeur absent ou expiré à la date du voyage'; end if;
+    if d.medical_expiry is not null and d.medical_expiry < v_date then raise exception 'visite médicale du chauffeur expirée à la date du voyage'; end if;
+    if exists (select 1 from public.trp_trips where driver_id = p_driver and trip_date = v_date and status in ('planifie','en_cours') and tenant_id = o.tenant_id) then raise exception 'chauffeur déjà affecté à cette date'; end if;
+  end if;
+  select coalesce((select place from public.trp_order_stops where order_id = p_id and kind = 'chargement' order by seq limit 1), o.shipper),
+         coalesce((select place from public.trp_order_stops where order_id = p_id and kind = 'livraison' order by seq desc limit 1), o.consignee) into v_from, v_to;
+  v_price := case when exists (select 1 from public.trp_trips where order_id = p_id and status <> 'annule') then 0 else o.price end;   -- prix porté par le premier voyage
+  insert into public.trp_trips(vehicle_id, driver_id, customer_id, project_id, trip_date, origin, destination, cargo, qty, unit, price, order_id, notes)
+    values (p_vehicle, p_driver, o.customer_id, o.project_id, v_date, v_from, v_to, o.cargo, o.qty, o.unit, v_price, p_id, left(o.instructions, 1000)) returning id into v_trip;
+  perform set_config('trp.internal', '1', true);
+  update public.trp_orders set status = 'planifie' where id = p_id;
+  return v_trip;
 end $$;
 
 -- Affectation d'équipage
@@ -5749,6 +5791,6 @@ begin
 end $$;
 
 revoke execute on function public.trp_alert_days(), public.trp_set_alert_days(integer), public.trp_trip_doc_issue(uuid,text,jsonb), public.trp_crew_set(uuid,uuid,text), public.trp_crew_remove(uuid),
-  public.trp_driver_note_add(uuid,text,text,smallint,date), public.trp_crew_guard(), public.trp_doc_immutable() from public, anon;
+  public.trp_driver_note_add(uuid,text,text,smallint,date), public.trp_crew_guard(), public.trp_doc_immutable(), public.trp_trip_nodelete_docs(), public.trp_set_vehicle_status(uuid,text) from public, anon;
 grant execute on function public.trp_alert_days(), public.trp_set_alert_days(integer), public.trp_trip_doc_issue(uuid,text,jsonb), public.trp_crew_set(uuid,uuid,text), public.trp_crew_remove(uuid), public.trp_driver_note_add(uuid,text,text,smallint,date) to authenticated;
-revoke execute on function public.trp_crew_guard(), public.trp_doc_immutable() from authenticated;
+revoke execute on function public.trp_crew_guard(), public.trp_doc_immutable(), public.trp_trip_nodelete_docs() from authenticated;

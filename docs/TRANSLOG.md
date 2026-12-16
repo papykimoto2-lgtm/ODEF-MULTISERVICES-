@@ -25,3 +25,11 @@
 - Personnel : conducteur, convoyeur, manutentionnaire, accompagnateur ; permis, visite médicale, qualifications ; évaluations, incidents, formations (notes ajoutées, jamais modifiées).
 - Équipage : une personne = un voyage actif par date ; permis (conducteur) et visite médicale contrôlés à la date du voyage.
 - Documents : ordre de mission, bons de chargement/livraison, lettre de voiture, bordereau, contrôle véhicule, rapport, justificatifs péage/carburant. Numéro `OM-AA-0001`, horodatés, contenu figé côté serveur. La lettre de voiture légale applicable reste à valider avec le transporteur.
+
+### J26 — durcissement (audit)
+- `trp_set_vehicle_status` : `trp_chk(2)` (auth, module, rang manager, périmètre), verrou de ligne, REVOKE public/anon.
+- Documents de mission : FK `RESTRICT` + garde `trp_trip_nodelete_docs` → un voyage documenté s'annule, ne se supprime pas.
+- Habilitations : permis obligatoire pour le conducteur, visite médicale obligatoire pour tout équipage (NULL = refus), y compris `trp_order_dispatch`.
+- Concurrence : verrou `FOR UPDATE` sur véhicule/personne dans `trp_order_dispatch` et `trp_crew_guard` ; `tests/concurrency.sh` (2 sessions).
+- Tests : `tests/selfcheck_runner.sh` prouve que `run_sql.sh` échoue sur assertion fausse, erreur SQL ou suite vide.
+- CI : job `sql` sur PostgreSQL du runner (plus de pull Docker).

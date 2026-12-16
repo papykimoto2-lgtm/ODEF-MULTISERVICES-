@@ -81,6 +81,18 @@ select pg_temp.fails($q$insert into trp_trip_docs(trip_id, kind, number) values 
 select pg_temp.chk(trp_trip_doc_issue(:'t1', 'controle_vehicule', '{"pneus":"ok","freins":"ok"}') like 'CV-%', 'fiche de contrôle émise');
 select trp_crew_remove((select id from trp_trip_crew where trip_id = :'t1' limit 1));
 select pg_temp.chk((select count(*) from trp_trip_crew where trip_id = :'t1') = 0, 'équipage retiré');
+-- audit : habilitations obligatoires, suppression, droits RPC
+insert into trp_drivers(name, crew_role, licence_expiry, medical_expiry) values ('SansPermis','conducteur',null,'2099-01-01'),('SansVisite','manutentionnaire',null,null);
+select id as d5 from trp_drivers where name='SansPermis' \gset
+select id as d6 from trp_drivers where name='SansVisite' \gset
+select pg_temp.fails(format($q$select trp_crew_set('%s','%s','conducteur')$q$, :'t2', :'d5'), 'conducteur sans permis refusé');
+select pg_temp.fails(format($q$select trp_crew_set('%s','%s','manutentionnaire')$q$, :'t2', :'d6'), 'visite médicale absente refusée');
+select pg_temp.fails(format($q$delete from trp_trips where id = '%s'$q$, :'t1'), 'voyage documenté non supprimable');
+select pg_temp.chk((select count(*) from trp_trip_docs where trip_id = :'t1') = 3, 'documents conservés');
+select pg_temp.chk(not has_function_privilege('anon', 'public.trp_set_vehicle_status(uuid,text)', 'execute') and not has_function_privilege('anon', 'public.trp_crew_set(uuid,uuid,text)', 'execute'), 'anon : pas d''exécution des RPC');
+select pg_temp.u(3);
+select pg_temp.fails(format($q$select trp_set_vehicle_status('%s','maintenance')$q$, :'v1'), 'lecteur : pas de changement de statut');
+select pg_temp.u(2);
 -- isolation et droits
 select pg_temp.u(4);
 select pg_temp.chk((select count(*) from trp_trip_docs) = 0 and (select count(*) from trp_trip_crew) = 0 and (select count(*) from trp_driver_notes) = 0, 'isolation inter-tenants');
