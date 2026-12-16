@@ -7,7 +7,7 @@ db="erp_conc_$$"
 psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
 trap 'psql -qX -d postgres -c "drop database $db" >/dev/null' EXIT
 P="psql -qX -d $db -v ON_ERROR_STOP=1"
-{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0023.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
+{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0024.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
 $P >/dev/null <<'SQL'
 insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000002','m@t.test','x');
 insert into tenants(id,name,slug) values ('aaaaaaaa-0000-0000-0000-000000000001','ODEF','odef');
@@ -50,4 +50,31 @@ ins Man & ins Odienne & wait
 m=$(psql -qXAt -d $db -c "select count(*) from trp_trips where trip_date = current_date+5 and vehicle_id = (select id from trp_vehicles where plate='1111 AA 01')")
 if [ "$m" != 1 ]; then echo "FAIL concurrence voyages : $m voyages (attendu 1)"; exit 1; fi
 echo "PASS concurrence voyages : 1 voyage sur 2 créations simultanées"
+# Scénario 3 (J28) : deux positions simultanées dans une même zone → une seule entrée de géofence
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+insert into trp_drivers(tenant_id,name,licence_expiry,medical_expiry) values ('aaaaaaaa-0000-0000-0000-000000000001','Conc Geo','2099-01-01','2099-01-01');
+insert into trp_trips(tenant_id,vehicle_id,driver_id,customer_id,trip_date,origin,destination,cargo,price,status)
+  select 'aaaaaaaa-0000-0000-0000-000000000001'::uuid,(select id from trp_vehicles where plate='2222 AA 01'),(select id from trp_drivers where name='Conc Geo'),(select id from parties limit 1),current_date+3,'Abidjan','Yamoussoukro','Sacs',1,'planifie';
+SQL
+GT=$(psql -qXAt -d $db -c "select id from trp_trips where destination='Yamoussoukro'")
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+set role authenticated;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","role":"authenticated"}',false);
+select trp_start_trip('$GT');
+select trp_geofence_save(null,'Zone conc','client',5.34,-4.08,300);
+SQL
+pos() {
+  psql -qXAt -d $db -v ON_ERROR_STOP=0 <<SQL >/dev/null 2>&1
+set role authenticated;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","role":"authenticated"}',false);
+begin;
+select trp_position_report('$GT', 5.3401, -4.0801, now() - interval '$1 seconds', 'gps', 10);
+select pg_sleep(1.5);
+commit;
+SQL
+}
+pos 20 & pos 10 & wait
+g=$(psql -qXAt -d $db -c "select count(*) from trp_trip_events where kind='geofence_entree'")
+if [ "$g" != 1 ]; then echo "FAIL concurrence géofence : $g entrées (attendu 1)"; exit 1; fi
+echo "PASS concurrence géofence : 1 entrée sur 2 positions simultanées"
 if [ "$n" = 1 ]; then echo "PASS concurrence : 1 affectation sur 2 tentatives simultanées"; else echo "FAIL concurrence : $n affectations (attendu 1)"; exit 1; fi
