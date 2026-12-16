@@ -50,3 +50,11 @@ Migration `0024_translog_suivi.sql`. Interface `#/suivi` et `#/suivi/<voyage>`.
 - Alertes : absence de signal (`signal_minutes`), départ en retard, voyage dépassé, incidents ouverts.
 - Limites : boîtiers GPS externes (Edge Function d'ingestion) non développés ; rétention des positions non traitée ; hors-ligne/synchro = J32 ; aucun fond de carte (tracé SVG relatif) ; aucun E2E navigateur sur backend réel.
 - Aucune migration appliquée sur Neon `production`.
+
+### J28.1 — Durcissement du suivi (0025)
+
+- Un client authentifié ne produit jamais de preuve : sources `navigateur` (appareil, non vérifiée) et `manuel`. `verified` n'existe que pour `boitier`, imposé par contrainte CHECK.
+- Source de confiance : `trp_position_ingest` (service_role uniquement ; aucun droit `authenticated`/`anon`). À appeler depuis une Edge Function d'ingestion authentifiant le boîtier — non développée, authentification des boîtiers à définir.
+- Géofencing : événements indicatifs (navigateur, non vérifiés) si précision ≤ 100 m et horodatage récent ; vérifiés seulement via boîtier.
+- Livraison : réceptionnaire (≥ 3 car.) obligatoire en RPC et en CHECK base.
+- Données existantes `gps` → `navigateur`, `verified` remis à faux. Aucune migration sur Neon `production`.

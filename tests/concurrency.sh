@@ -7,7 +7,7 @@ db="erp_conc_$$"
 psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
 trap 'psql -qX -d postgres -c "drop database $db" >/dev/null' EXIT
 P="psql -qX -d $db -v ON_ERROR_STOP=1"
-{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0024.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
+{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0025.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
 $P >/dev/null <<'SQL'
 insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000002','m@t.test','x');
 insert into tenants(id,name,slug) values ('aaaaaaaa-0000-0000-0000-000000000001','ODEF','odef');

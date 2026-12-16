@@ -35,22 +35,22 @@ select trp_geofence_save(null,'Entrepôt Yopougon','entrepot',5.3400,-4.0800,300
 select pg_temp.fails($q$select trp_geofence_save(null,'Zone invalide','zone',95,-4.0,200)$q$, 'latitude invalide refusée');
 select pg_temp.fails($q$select trp_geofence_save(null,'Zone rayon','zone',5.3,-4.0,5)$q$, 'rayon trop petit refusé');
 -- positions : hors zone, puis dans zone, puis sortie
-select pg_temp.chk(trp_position_report(:'t1', 5.4000, -4.1000, now() - interval '3 minutes', 'gps', 20, 40, 90), 'position GPS vérifiée enregistrée');
-select pg_temp.chk((select verified from trp_positions order by at desc limit 1), 'position précise = vérifiée');
-select pg_temp.chk(trp_position_report(:'t1', 5.3402, -4.0801, now() - interval '2 minutes', 'gps', 15), 'position dans la zone');
+select pg_temp.chk(trp_position_report(:'t1', 5.4000, -4.1000, now() - interval '3 minutes', 'navigateur', 20, 40, 90), 'position navigateur enregistrée');
+select pg_temp.chk(not (select verified from trp_positions order by at desc limit 1), 'position précise : jamais vérifiée par le client');
+select pg_temp.chk(trp_position_report(:'t1', 5.3402, -4.0801, now() - interval '2 minutes', 'navigateur', 15), 'position dans la zone');
 select pg_temp.chk((select count(*) from trp_trip_events where kind = 'geofence_entree' and geofence_id = :'g1') = 1, 'entrée de zone détectée');
-select trp_position_report(:'t1', 5.3403, -4.0802, now() - interval '1 minute', 'gps', 15);
+select trp_position_report(:'t1', 5.3403, -4.0802, now() - interval '1 minute', 'navigateur', 15);
 select pg_temp.chk((select count(*) from trp_trip_events where kind = 'geofence_entree') = 1, 'pas de doublon d''entrée');
-select trp_position_report(:'t1', 5.4000, -4.1000, now(), 'gps', 15);
+select trp_position_report(:'t1', 5.4000, -4.1000, now(), 'navigateur', 15);
 select pg_temp.chk((select count(*) from trp_trip_events where kind = 'geofence_sortie' and geofence_id = :'g1') = 1, 'sortie de zone détectée');
 -- manuel / imprécis : jamais vérifié, pas de géofencing
 select trp_position_report(:'t1', 5.3402, -4.0801, now() - interval '30 seconds', 'manuel');
 select pg_temp.chk(not (select verified from trp_positions where source = 'manuel'), 'position manuelle non vérifiée');
-select trp_position_report(:'t1', 5.3402, -4.0801, now() - interval '20 seconds', 'gps', 500);
-select pg_temp.chk(not (select verified from trp_positions where accuracy_m = 500), 'GPS imprécis (500 m) non vérifié');
-select pg_temp.chk((select count(*) from trp_trip_events where kind = 'geofence_entree') = 1, 'positions non vérifiées : pas de géofencing');
+select trp_position_report(:'t1', 5.3402, -4.0801, now() - interval '20 seconds', 'navigateur', 500);
+select pg_temp.chk(not (select verified from trp_positions where accuracy_m = 500), 'navigateur imprécis (500 m) non vérifié');
+select pg_temp.chk((select count(*) from trp_trip_events where kind = 'geofence_entree') = 1, 'position imprécise : pas de géofencing');
 -- rejeu hors ligne
-select pg_temp.chk(not trp_position_report(:'t1', 5.4000, -4.1000, (select at from trp_positions order by at limit 1), 'gps', 20), 'rejeu hors ligne ignoré (doublon)');
+select pg_temp.chk(not trp_position_report(:'t1', 5.4000, -4.1000, (select at from trp_positions order by at limit 1), 'navigateur', 20), 'rejeu hors ligne ignoré (doublon)');
 select pg_temp.fails(format($q$select trp_position_report('%s', 5.4, -4.1, now() + interval '1 hour')$q$, :'t1'), 'horodatage futur refusé');
 select pg_temp.fails(format($q$select trp_position_report('%s', 5.4, -4.1, now() - interval '3 days')$q$, :'t1'), 'horodatage trop ancien refusé');
 select pg_temp.fails(format($q$select trp_position_report('%s', 5.4, -4.1, now(), 'satellite')$q$, :'t1'), 'source inconnue refusée');
@@ -77,7 +77,7 @@ select pg_temp.chk((select receiver from trp_trip_events where kind = 'livraison
 -- isolation et rôles
 select pg_temp.u(5);
 select pg_temp.chk((select count(*) from trp_positions) > 0, 'conducteur du voyage voit ses positions');
-select trp_position_report(:'t1', 5.41, -4.11, now(), 'gps', 20);
+select trp_position_report(:'t1', 5.41, -4.11, now(), 'navigateur', 20);
 select pg_temp.u(3);
 select pg_temp.chk((select count(*) from trp_positions) > 0, 'lecteur voit les positions (lecture)');
 select pg_temp.fails(format($q$select trp_position_report('%s', 5.4, -4.1)$q$, :'t1'), 'lecteur : pas d''écriture position');
