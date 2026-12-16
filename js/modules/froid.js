@@ -6,12 +6,12 @@ const IST = { planifie: 'Planifiée', en_cours: 'En cours', termine: 'Terminée'
 const CST = { brouillon: 'Brouillon', actif: 'Actif', termine: 'Terminé', annule: 'Annulé' };
 const COV = { garantie: 'sous garantie', contrat: 'couvert par contrat' };
 
-export async function mount(root, { sb, level }) {
+export async function mount(root, { sb, level, tab = 'int', hideTabs = false }) {
   const canWrite = level === 'write' || level === 'admin';
-  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body);
+  const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' }); root.replaceChildren(tabs, body); tabs.hidden = hideTabs;
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { data, error } = await p; error ? fail(error) : (toast(typeof ok === 'function' ? ok(data) : ok), after()); };
-  const go = (k) => tabs.replaceChildren(...[['int', 'Interventions', interventions], ['eq', 'Équipements', equipment], ['ctr', 'Contrats', contracts]].map(([id, l, fn]) => el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));
+  const go = (k) => !hideTabs && tabs.replaceChildren(...[['int', 'Interventions', interventions], ['eq', 'Équipements', equipment], ['ctr', 'Contrats', contracts]].map(([id, l, fn]) => el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));
   const clients = async () => (await sb.from('parties').select('id,name').contains('roles', ['client']).eq('active', true).order('name').limit(500)).data || [];
   const kpi = (l, v, bad) => el('div', { className: 'kpi' + (bad ? ' bad' : '') }, el('small', { textContent: l }), el('b', { textContent: v }));
   const table = (h, rows) => el('div', { className: 'table-wrap' }, el('table', {}, el('thead', {}, el('tr', {}, ...h.map((x) => el('th', { textContent: x })))), el('tbody', {}, rows.map((r) => el('tr', {}, ...r.map((v) => el('td', { textContent: String(v) })))))));
@@ -106,5 +106,5 @@ export async function mount(root, { sb, level }) {
         k.status === 'actif' && el('button', { textContent: 'Facturer l\'année (brouillon, compta)', onclick: () => act(sb.rpc('fro_invoice_contract', { p_id: k.id }), 'Facture créée dans Facturation', contracts) })),
       el('h3', { textContent: 'Équipements couverts' }), table(['Site', 'Matériel', 'Prochain entretien'], (eqs || []).map((e) => [e.site || '', `${e.brand || ''} ${e.model || ''}`, e.next_service_due || ''])));
   }
-  interventions();
+  ({ int: interventions, eq: equipment, ctr: contracts }[tab] || interventions)();
 }

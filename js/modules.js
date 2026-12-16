@@ -10,9 +10,9 @@ export const MODULES = [
     features: ['Parc d\'engins', 'Contrats de location', 'Planning & disponibilité', 'Heures machine', 'Entretien'] },
   { code: 'materiaux', app: 'materiaux/', label: 'Matériaux de construction', icon: '🧱', desc: 'Tôles bac alu & bleu, fer 6–16 mm, ciment, sable, gravier, carreaux, bois.',
     features: ['Catalogue & stock CMUP', 'Achats & réceptions', 'Ventes & livraisons', 'Inventaire'] },
-  { code: 'soudure', label: 'Soudure & Fabrication métallique', icon: '🔧', desc: 'Portails, grilles, charpentes métalliques, fabrication sur mesure.',
+  { code: 'soudure', app: 'soudure/', label: 'Soudure & Fabrication métallique', icon: '🔧', desc: 'Portails, grilles, charpentes métalliques, fabrication sur mesure.',
     features: ['Commandes sur mesure', 'Devis & plans', 'Ordres de fabrication', 'Consommation acier'] },
-  { code: 'froid', label: 'Froid & Climatisation', icon: '❄️', desc: 'Installation, réparation et entretien de climatiseurs.',
+  { code: 'froid', app: 'froid/', label: 'Froid & Climatisation', icon: '❄️', desc: 'Installation, réparation et entretien de climatiseurs.',
     features: ['Interventions', 'Contrats d\'entretien', 'Équipements installés', 'Pièces & garanties'] }
 ];
 export const byCode = (c) => MODULES.find((m) => m.code === c);
