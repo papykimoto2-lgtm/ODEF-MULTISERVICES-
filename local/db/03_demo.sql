@@ -38,3 +38,23 @@ select public.acct_issue_invoice(public.acct_save_invoice(
   jsonb_build_object('party_id', (select id from public.parties where name like 'Koffi%'), 'pole', 'btp', 'invoice_date', current_date - 45, 'due_date', current_date - 15),
   '[{"designation":"Acompte travaux magasin","qty":1,"unit_price":1500000,"vat_rate":18,"account_number":"705"}]'::jsonb));
 select set_config('request.jwt.claims', '', false);
+
+select set_config('request.jwt.claims', '{"sub":"d0000000-0000-0000-0000-000000000001","role":"authenticated"}', false);
+-- BTP v2 : devis accepté -> chantier, répartition, situation validée, sous-traitance, journal, planning en retard
+insert into public.parties (name, roles, phone, city) values ('Maçonnerie Traoré & Fils', '{fournisseur}', '0707000009', 'Anyama');
+select public.btp_save_quote('{"client_name":"Koffi Construction SARL","title":"Résidence Les Palmiers R+2","coef":1.25,"tva_rate":18,"status":"envoye"}'::jsonb,
+  '[{"designation":"Terrassement et fondations","unit":"fft","qty":1,"unit_cost":3600000},{"designation":"Gros œuvre","unit":"fft","qty":1,"unit_cost":7200000},{"designation":"Second œuvre","unit":"fft","qty":1,"unit_cost":4800000},{"designation":"Finitions","unit":"fft","qty":1,"unit_cost":2400000}]'::jsonb);
+select public.btp_accept_quote(id) from public.btp_quotes where title like 'Résidence%';
+select public.btp_set_phase_amounts(id, (select jsonb_agg(jsonb_build_object('phase_id', ph.id, 'amount', case ph.sort when 1 then 4500000 when 2 then 9000000 when 3 then 6000000 else 3000000 end)) from public.btp_phases ph where ph.project_id = p.id))
+  from public.btp_projects p where name like 'Résidence%';
+select public.btp_validate_situation(public.btp_create_situation(p.id, current_date - 10,
+  (select jsonb_agg(jsonb_build_object('phase_id', ph.id, 'cum_pct', case ph.sort when 1 then 100 when 2 then 45 else 0 end)) from public.btp_phases ph where ph.project_id = p.id)))
+  from public.btp_projects p where name like 'Résidence%';
+update public.btp_phases ph set start_date = current_date - 60, end_date = current_date - 25 from public.btp_projects p where ph.project_id = p.id and p.name like 'Résidence%' and ph.sort = 1;
+update public.btp_phases ph set start_date = current_date - 24, end_date = current_date - 3 from public.btp_projects p where ph.project_id = p.id and p.name like 'Résidence%' and ph.sort = 2;
+update public.btp_phases ph set start_date = current_date - 2, end_date = current_date + 40 from public.btp_projects p where ph.project_id = p.id and p.name like 'Résidence%' and ph.sort = 3;
+insert into public.btp_subcontracts (project_id, party_id, scope, amount) select p.id, s.id, 'Maçonnerie élévations', 4200000 from public.btp_projects p, public.parties s where p.name like 'Résidence%' and s.name like 'Maçonnerie Traoré%';
+select public.btp_set_subcontract_status(id, 'actif') from public.btp_subcontracts;
+select public.btp_pay_subcontract(id, 1500000, current_date - 5, 'Acompte 1') from public.btp_subcontracts;
+insert into public.btp_site_log (project_id, log_date, weather, workers, work_done, incidents) select p.id, current_date - n, w, 14 - n, 'Élévation murs R+1, ferraillage dalle', case when n = 1 then 'Livraison ciment en retard de 2 h' end
+  from public.btp_projects p, (values (1, 'pluie'), (2, 'soleil'), (3, 'nuageux')) v(n, w) where p.name like 'Résidence%';
