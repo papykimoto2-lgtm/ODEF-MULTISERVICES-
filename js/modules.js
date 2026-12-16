@@ -8,7 +8,7 @@ export const MODULES = [
     features: ['Bons de livraison', 'Tournées & chauffeurs', 'Carburant & maintenance', 'Facturation au voyage'] },
   { code: 'engins', label: 'Location d\'engins', icon: '🚜', desc: 'Poclain, bulldozer, camion-benne.',
     features: ['Parc d\'engins', 'Contrats de location', 'Planning & disponibilité', 'Heures machine', 'Entretien'] },
-  { code: 'materiaux', label: 'Matériaux de construction', icon: '🧱', desc: 'Tôles bac alu & bleu, fer 6–16 mm, ciment, sable, gravier, carreaux, bois.',
+  { code: 'materiaux', app: 'materiaux/', label: 'Matériaux de construction', icon: '🧱', desc: 'Tôles bac alu & bleu, fer 6–16 mm, ciment, sable, gravier, carreaux, bois.',
     features: ['Catalogue & stock CMUP', 'Achats & réceptions', 'Ventes & livraisons', 'Inventaire'] },
   { code: 'soudure', label: 'Soudure & Fabrication métallique', icon: '🔧', desc: 'Portails, grilles, charpentes métalliques, fabrication sur mesure.',
     features: ['Commandes sur mesure', 'Devis & plans', 'Ordres de fabrication', 'Consommation acier'] },
