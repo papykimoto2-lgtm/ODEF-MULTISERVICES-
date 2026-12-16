@@ -74,7 +74,9 @@ export async function render(ctx, pole, tab = 'caisse', base = '#/finance', subT
   // ---------- Comptabilité (sous-onglets : une vue à la fois, sans longue page) ----------
   async function compta() {
     if (ctx.role === 'user') return panel('Comptabilité', el('p', { className: 'muted', textContent: 'Réservée aux responsables.' }));
-    const SUB = [['journal', '📓 Journal'], ['gl', '📚 Grand livre'], ['balance', '⚖️ Balance'], ['resultat', '📊 Résultat'], ['treso', '💵 Trésorerie']];
+    const isMgr = ['manager', 'admin', 'owner'].includes(ctx.role), isDir = ['admin', 'owner'].includes(ctx.role);
+    const SUB = [['journal', '📓 Journal'], ['gl', '📚 Grand livre'], ['balance', '⚖️ Balance'], ['resultat', '📊 Résultat'], ['treso', '💵 Trésorerie'],
+      ...(isMgr && canWrite ? [['od', '✍️ OD']] : []), ...(isDir ? [['fec', '📤 Export FEC']] : [])];
     const sub = SUB.some((x) => x[0] === subTab) ? subTab : 'journal';
     const q = new URLSearchParams(location.hash.split('?')[1] || ''), from = q.get('from') || monthStart(), to = q.get('to') || today(), acc = q.get('acc') || '';
     const href = (k, extra = {}) => `${base}/compta/${k}?` + new URLSearchParams({ from, to, ...(acc ? { acc } : {}), ...extra });
@@ -85,7 +87,7 @@ export async function render(ctx, pole, tab = 'caisse', base = '#/finance', subT
     const preset = (l, a, b) => el('button', { type: 'button', className: 'chip', textContent: l, onclick: () => go(a, b) });
     const bar = el('form', { className: 'inline period', onsubmit: (ev) => { ev.preventDefault(); go(d1.value, d2.value); } }, d1, d2, el('button', { type: 'submit', textContent: 'Appliquer' }),
       preset('Ce mois', monthStart(), today()), preset('Trimestre', `${yr}-${String(qm + 1).padStart(2, '0')}-01`, today()), preset('Exercice', `${yr}-01-01`, today()));
-    const view = await ({ journal, gl, balance, resultat, treso }[sub])();
+    const view = await ({ journal, gl, balance, resultat, treso, od, fec }[sub])();
     return el('div', {}, subNav, bar, view);
 
     async function journal() {
@@ -147,6 +149,50 @@ export async function render(ctx, pole, tab = 'caisse', base = '#/finance', subT
           el('div', { className: 'kpi ' + (res < 0 ? 'bad' : 'good') }, el('small', { textContent: res < 0 ? 'Perte' : 'Bénéfice' }), el('b', { textContent: fmt(res) }))),
         el('div', { className: 'table-wrap tall' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', { textContent: 'Poste (SYSCOHADA)' }), el('th', { textContent: 'Montant' }))), el('tbody', {}, [t('PRODUITS (classe 7)', P.total), ...P.rows, ...rows0(P.rows.length, 'Aucun produit.'), t('CHARGES (classe 6)', Ch.total), ...Ch.rows, ...rows0(Ch.rows.length, 'Aucune charge.'), t('RÉSULTAT NET DU PÔLE', res, res < 0 ? 'bad' : 'good')]))),
         el('p', { className: 'muted', textContent: 'Résultat analytique du pôle. Le bilan et la liasse relèvent de la comptabilité générale de l\'entreprise (hub).' }));
+    }
+
+    // Opérations diverses : écriture équilibrée au journal OD, imputée au pôle ; validation selon le montant (côté serveur).
+    async function od() {
+      const accs = await sb.from('acct_accounts').select('number,label').eq('postable', true).eq('active', true).order('number').limit(1000);
+      const dl = el('datalist', { id: 'od-accounts' }, ...(accs.data || []).filter((a) => !/^(52|53|54|57|58)/.test(a.number)).map((a) => el('option', { value: a.number, textContent: a.label })));
+      const date = inp({ type: 'date', value: today(), required: true, ariaLabel: 'Date' }), label = inp({ placeholder: 'Libellé de l\'opération', required: true, minLength: 3, maxLength: 200, ariaLabel: 'Libellé' }), ref = inp({ placeholder: 'Pièce / référence', maxLength: 60, ariaLabel: 'Référence' });
+      const body = el('tbody'), status = el('p', { className: 'muted' }), rows = [];
+      const num0 = (o) => inp({ type: 'number', min: 0, step: 1, inputMode: 'numeric', ...o });
+      const check = () => { const d = rows.reduce((a, r) => a + num(r.d.value), 0), c = rows.reduce((a, r) => a + num(r.c.value), 0);
+        status.className = d && d === c ? 'good' : 'bad'; status.textContent = d && d === c ? `✔ Équilibrée : ${fmt(d)}` : `Débit ${fmt(d)} · Crédit ${fmt(c)} · écart ${fmt(Math.abs(d - c))}`; return d && d === c; };
+      const add = () => { const r = { a: inp({ placeholder: 'Compte', required: true, pattern: '[0-9]{2,8}', ariaLabel: 'Compte' }), l: inp({ placeholder: 'Libellé de ligne', maxLength: 200, ariaLabel: 'Libellé de ligne' }), d: num0({ placeholder: 'Débit', ariaLabel: 'Débit' }), c: num0({ placeholder: 'Crédit', ariaLabel: 'Crédit' }) };
+        r.a.setAttribute('list', 'od-accounts');
+        r.d.oninput = () => { if (num(r.d.value)) r.c.value = ''; check(); }; r.c.oninput = () => { if (num(r.c.value)) r.d.value = ''; check(); };
+        const tr = el('tr', {}, el('td', {}, r.a), el('td', {}, r.l), el('td', {}, r.d), el('td', {}, r.c), el('td', {}, el('button', { type: 'button', className: 'ghost sm', textContent: '✕', ariaLabel: 'Retirer', onclick: () => { if (rows.length > 2) { rows.splice(rows.indexOf(r), 1); tr.remove(); check(); } } })));
+        rows.push(r); body.append(tr); };
+      add(); add(); check();
+      const form = el('form', { className: 'stack', onsubmit: async (ev) => { ev.preventDefault();
+        if (!check()) return fail({ message: 'Écriture déséquilibrée' });
+        const lines = rows.map((r) => ({ account: r.a.value.trim(), label: r.l.value.trim() || null, debit: num(r.d.value), credit: num(r.c.value) }));
+        const r = await sb.rpc('pole_od_post', { p_pole: pole, p_date: date.value, p_label: label.value.trim(), p_ref: ref.value.trim() || null, p_lines: lines });
+        if (r.error) return fail(r.error);
+        toast(r.data ? 'Écriture passée au journal OD' : 'Montant au-delà du seuil : demande de validation créée. Après approbation, saisir à nouveau la même écriture.');
+        if (r.data) location.hash = href('journal'); } },
+        el('div', { className: 'inline' }, date, label, ref),
+        el('div', { className: 'table-wrap' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Compte', 'Libellé', 'Débit', 'Crédit', ''].map((h) => el('th', { textContent: h })))), body)),
+        status, dl, el('div', { className: 'actions' }, el('button', { type: 'button', className: 'ghost', textContent: '+ Ligne', onclick: () => { add(); check(); } }), el('button', { type: 'submit', textContent: 'Passer l\'écriture' })));
+      return panel('Opération diverse (journal OD)', el('p', { className: 'muted', textContent: 'Régularisations et reclassements entre comptes. Les comptes de trésorerie sont exclus : utiliser la caisse. Une écriture passée est définitive ; seule une contre-passation peut la corriger.' }), form);
+    }
+
+    // Export des écritures du pôle au format FEC (fichier texte, tabulations) — direction uniquement.
+    async function fec() {
+      const r = await sb.rpc('pole_fec', { p_pole: pole, p_from: from, p_to: to, p_limit: 50000 });
+      if (r.error) throw r.error;
+      const cols = ['JournalCode', 'JournalLib', 'EcritureNum', 'EcritureDate', 'CompteNum', 'CompteLib', 'CompAuxNum', 'CompAuxLib', 'PieceRef', 'PieceDate', 'EcritureLib', 'Debit', 'Credit', 'EcritureLet', 'DateLet', 'ValidDate', 'Montantdevise', 'Idevise'];
+      const cell = (k, v) => (v == null ? '' : ['Debit', 'Credit'].includes(k) ? String(num(v)).replace('.', ',') : String(v).replace(/[\t\r\n]+/g, ' '));
+      const dl = () => { const txt = [cols.join('\t'), ...r.data.map((x) => cols.map((k) => cell(k, x[k])).join('\t'))].join('\r\n');
+        const a = el('a', { href: URL.createObjectURL(new Blob(['﻿' + txt], { type: 'text/plain;charset=utf-8' })), download: `FEC-${pole}-${from}-${to}.txt` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+      const d = r.data.reduce((a, x) => a + num(x.Debit), 0), c = r.data.reduce((a, x) => a + num(x.Credit), 0);
+      return panel('Export des écritures (format FEC)', el('p', { className: 'muted', textContent: 'Extrait du pôle sur la période choisie, 18 colonnes du FEC. Ce n\'est pas le FEC légal de la société, établi au niveau de la comptabilité générale.' }),
+        el('div', { className: 'kpis compact' }, el('div', { className: 'kpi' }, el('small', { textContent: 'Lignes' }), el('b', { textContent: String(r.data.length) })), el('div', { className: 'kpi' }, el('small', { textContent: 'Débit' }), el('b', { textContent: fmt(d) })),
+          el('div', { className: 'kpi ' + (d === c ? 'good' : 'bad') }, el('small', { textContent: 'Crédit' }), el('b', { textContent: fmt(c) }))),
+        el('div', { className: 'actions' }, el('button', { type: 'button', textContent: 'Télécharger le fichier', disabled: !r.data.length, onclick: dl })),
+        r.data.length >= 50000 ? el('p', { className: 'muted', textContent: 'Limité à 50 000 lignes : réduisez la période.' }) : null);
     }
 
     async function treso() {
