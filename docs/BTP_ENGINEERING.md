@@ -13,7 +13,8 @@
 | 05 Quantités réalisées + preuve + avancement physique | **J15** | `btp_work_progress` |
 | 06–08 Achats, stocks, main-d'œuvre | modules Matériaux/RH existants ; liaison chantier à venir | — |
 | 09 Engins, 10 Sous-traitance | J6 / J10 | — |
-| 11 Caisse, 12 Contrôle de gestion (coût à terminaison) | à venir | — |
+| 11 Caisse + validation + comptabilité du pôle | **J16** | onglet Finance (`js/finance/pole.js`, `pole_*`) |
+| 12 Contrôle de gestion (coût à terminaison) | à venir | — |
 | 13 Qualité, 14 HSE | à venir | — |
 | 15 Situations / facturation | J10 | — |
 | 16 IA | à venir (assistive, jamais décisionnelle) | — |

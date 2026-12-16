@@ -4,7 +4,7 @@ import { el, toast } from '../js/ui.js';
 
 const $ = (s) => document.querySelector(s);
 const sb = createBackend(CFG);
-const NAV = [['#/', '📊', 'Tableau de bord'], ['#/chantiers', '🏗️', 'Chantiers'], ['#/devis', '📝', 'Devis']];
+const NAV = [['#/', '📊', 'Tableau de bord'], ['#/chantiers', '🏗️', 'Chantiers'], ['#/devis', '📝', 'Devis'], ['#/finance', '💰', 'Finance']];
 const state = { ctx: null, token: 0 };
 
 const msg = (t, link) => { $('#boot').hidden = false; $('#shell').hidden = true; $('#bottom').hidden = true; $('#boot').replaceChildren(el('p', { textContent: t }), link && el('a', { className: 'btnlink', href: link[0], textContent: link[1] })); };
@@ -53,6 +53,8 @@ export async function route() {
     let view;
     if (parts[0] === 'chantiers' || parts[0] === 'chantier') {
       view = parts[0] === 'chantier' && parts[1] ? (await import('./views/chantier.js')).render(state.ctx, parts[1], parts[2] || 'synth') : (await import('./views/chantiers.js')).render(state.ctx);
+    } else if (parts[0] === 'finance') {
+      view = (await import('../js/finance/pole.js')).render(state.ctx, 'btp', parts[1] || 'caisse', '#/finance');
     } else if (parts[0] === 'devis') {
       view = (await import('./views/devis.js')).render(state.ctx, parts[1] || null);
     } else {
