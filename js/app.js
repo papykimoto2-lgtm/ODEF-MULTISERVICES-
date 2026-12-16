@@ -49,7 +49,7 @@ async function loadSession() {
     sb.from('user_modules').select('module_code, level').eq('user_id', session.user.id),
     sb.rpc('my_access')
   ]);
-  if (p.error || !p.data?.active) { await sb.auth.signOut(); return renderLogin('Compte inactif ou introuvable.'); }
+  if (p.error || !p.data?.active) { await sb.auth.signOut(); return renderLogin(p.error ? 'Profil inaccessible (' + String(p.error.message || p.error.code || 'réseau').slice(0, 80) + ').' : 'Compte inactif ou introuvable.'); }
   state.profile = p.data;
   state.uid = session.user.id;
   state.tenant = t.data;
