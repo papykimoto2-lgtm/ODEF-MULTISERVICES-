@@ -6,13 +6,14 @@ const CHAN = [['comptoir', 'Comptoir'], ['livraison', 'Livraison'], ['chantier_i
 const MOVE = { entree_achat: 'Achat', sortie_vente: 'Vente', sortie_chantier: 'Chantier', retour_client: 'Retour client', retour_fournisseur: 'Retour fourn.', inventaire: 'Inventaire', ajustement: 'Ajustement' };
 const q3 = (n) => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 3 }).format(num(n));
 
-export async function mount(root, { sb, level }) {
+export async function mount(root, { sb, level, tab = 'stock', hideTabs = false }) {
   const canWrite = level === 'write' || level === 'admin';
   const body = tidy(el('div'));
   const tabs = el('nav', { className: 'tabs' });
   root.replaceChildren(tabs, body);
   const fail = (e) => toast(e?.message || 'Erreur', true);
-  const go = (k) => tabs.replaceChildren(...[['stock', 'Stock', stockView], ['orders', 'Achats', ordersView], ['sales', 'Ventes', salesView]].map(([id, l, fn]) =>
+  tabs.hidden = hideTabs;
+  const go = (k) => !hideTabs && tabs.replaceChildren(...[['stock', 'Stock', stockView], ['orders', 'Achats', ordersView], ['sales', 'Ventes', salesView]].map(([id, l, fn]) =>
     el('button', { className: 'tab' + (id === k ? ' on' : ''), textContent: l, onclick: fn })));
   const products = async () => (await sb.from('mat_product_view').select('*').eq('active', true).order('ref').limit(500)).data || [];
   const parties = async (role) => (await sb.from('parties').select('id,name').contains('roles', [role]).eq('active', true).order('name').limit(500)).data || [];
@@ -223,5 +224,5 @@ export async function mount(root, { sb, level }) {
     toggle();
   }
 
-  stockView();
+  ({ stock: stockView, orders: ordersView, sales: salesView }[tab] || stockView)();
 }
