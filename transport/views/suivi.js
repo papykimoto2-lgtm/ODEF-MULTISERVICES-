@@ -28,7 +28,7 @@ function track(pos, zones) {
   zones.forEach((z) => svg.append(sv('circle', { cx: X(num(z.lng)), cy: Y(num(z.lat)), r: Math.max(6, (z.radius_m / m) * s), class: 'zone' }), sv('text', { x: X(num(z.lng)) + 8, y: Y(num(z.lat)) - 8, class: 'lbl' }, document.createTextNode(z.name))));
   if (pts.length > 1) svg.append(sv('polyline', { points: pts.map((a) => `${X(a[0])},${Y(a[1])}`).join(' '), class: 'path' }));
   pts.forEach((a, i) => svg.append(sv('circle', { cx: X(a[0]), cy: Y(a[1]), r: i === pts.length - 1 ? 6 : 3, class: a[2].verified ? 'pt ok' : 'pt manual', ...(i === pts.length - 1 ? { id: 'last-pos' } : {}) })));
-  return el('div', {}, svg, el('p', { className: 'muted', textContent: 'Plein : position GPS vérifiée · creux : déclaration manuelle ou GPS imprécis. Tracé schématique (sans fond de carte).' }));
+  return el('div', {}, svg, el('p', { className: 'muted', textContent: 'Plein : boîtier de confiance · creux : position de l’appareil ou déclaration (non vérifiée). Tracé schématique (sans fond de carte).' }));
 }
 
 export async function render(ctx, id) {
@@ -63,16 +63,16 @@ export async function render(ctx, id) {
   const pod = act && el('form', { className: 'inline wrap', onsubmit: (e) => { e.preventDefault(); run(sb.rpc('trp_trip_event_add', { p_trip: id, p_kind: 'livraison', p_receiver: rec.value, p_note: rnote.value }), 'Preuve de livraison enregistrée'); } }, rec, rnote, el('button', { type: 'submit', textContent: 'Enregistrer la livraison' }));
   const sendPos = canWrite && live && el('button', { textContent: '📍 Envoyer ma position', onclick: () => {
     if (!navigator.geolocation) return fail({ message: 'Géolocalisation indisponible : utiliser la déclaration manuelle.' });
-    navigator.geolocation.getCurrentPosition((p) => run(sb.rpc('trp_position_report', { p_trip: id, p_lat: p.coords.latitude, p_lng: p.coords.longitude, p_at: new Date(p.timestamp).toISOString(), p_source: 'gps', p_accuracy: p.coords.accuracy,
+    navigator.geolocation.getCurrentPosition((p) => run(sb.rpc('trp_position_report', { p_trip: id, p_lat: p.coords.latitude, p_lng: p.coords.longitude, p_at: new Date(p.timestamp).toISOString(), p_source: 'navigateur', p_accuracy: p.coords.accuracy,
       p_speed: p.coords.speed == null ? null : Math.round(p.coords.speed * 3.6 * 10) / 10, p_heading: p.coords.heading == null || Number.isNaN(p.coords.heading) ? null : Math.round(p.coords.heading) % 360 }), (ok) => (ok ? 'Position enregistrée' : 'Position déjà reçue')),
       (er) => fail({ message: 'Position refusée par l\'appareil : ' + er.message }), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); } });
   return el('div', { className: 'page' },
     el('header', { className: 'page-h' }, el('div', {}, el('a', { className: 'back', href: '#/suivi', textContent: '← Suivi' }), el('h1', { textContent: `${x.number || 'Voyage'} · ${x.origin} → ${x.destination}` }),
       el('p', { className: 'muted', textContent: `${ST[x.status] || x.status} · ${x.plate} · ${x.driver_name || 'sans chauffeur'}` }), el('p', {}, flags(x)))),
-    el('div', { className: 'kpis compact' }, kpi('Dernier signal', x.last_pos_at ? dt(x.last_pos_at) : 'Aucun', { sub: x.last_pos_at ? (x.last_pos_verified ? 'GPS vérifié' : 'non vérifié') : '' }),
+    el('div', { className: 'kpis compact' }, kpi('Dernier signal', x.last_pos_at ? dt(x.last_pos_at) : 'Aucun', { sub: x.last_pos_at ? (x.last_pos_verified ? 'boîtier vérifié' : 'non vérifié (appareil ou déclaré)') : '' }),
       kpi('Minutes depuis signal', x.minutes_since_signal == null ? '—' : String(x.minutes_since_signal)), kpi('Positions', String(ps.data.length)), kpi('Incidents ouverts', String(x.open_incidents), { tone: x.open_incidents > 0 ? 'bad' : '' })),
     section('Tracé', track(ps.data, zs.data), sendPos),
     section('Déclarer', decl || el('p', { className: 'muted', textContent: 'Voyage non en cours ou droits insuffisants.' }), pod),
     section('Journal de mission', ev.data.length ? table(['Heure', 'Événement', 'Source', 'Détail'], ev.data.map((e) => el('tr', {}, el('td', { textContent: dt(e.at) }), el('td', { textContent: label(EV, e.kind) }),
-      el('td', { textContent: e.source === 'systeme' ? 'Système' : e.verified ? 'GPS vérifié' : e.source === 'gps' ? 'GPS non vérifié' : 'Déclaré' }), el('td', { textContent: [e.note, e.receiver && 'Réceptionnaire : ' + e.receiver].filter(Boolean).join(' · ') })))) : empty('Aucun événement.', '🕑')));
+      el('td', { textContent: e.source === 'systeme' ? 'Système' : e.verified ? 'Boîtier (vérifié)' : e.source === 'navigateur' ? 'Appareil (non vérifié)' : 'Déclaré' }), el('td', { textContent: [e.note, e.receiver && 'Réceptionnaire : ' + e.receiver].filter(Boolean).join(' · ') })))) : empty('Aucun événement.', '🕑')));
 }
