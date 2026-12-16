@@ -4,7 +4,7 @@ import { MODULES } from '../modules.js';
 const KIND = { caisse: 'Caisse', banque: 'Banque', mobile_money: 'Mobile money' };
 const GL = { caisse: '571', banque: '521', mobile_money: '54' };
 
-export async function mount(root, { sb, admin }) {
+export async function mount(root, { sb, acctWrite: admin }) {
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { error } = await p; error ? fail(error) : (toast(ok), after()); };
   const body = tidy(el('div')); root.replaceChildren(body);

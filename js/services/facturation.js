@@ -9,7 +9,7 @@ const digits = (s) => String(s || '').replace(/\D/g, '');
 const waNum = (s) => { const d = digits(s).replace(/^00/, ''); return d.length === 10 ? '225' + d : d; };
 
 export async function mount(root, ctx) {
-  const { sb, admin } = ctx;
+  const { sb, acctWrite: admin } = ctx;
   const canWrite = admin;
   const body = tidy(el('div')); const tabs = el('nav', { className: 'tabs' });
   root.replaceChildren(tabs, body);

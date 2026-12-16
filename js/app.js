@@ -12,7 +12,8 @@ const SERVICES = {
   tresorerie: ['💰 Trésorerie', 'Caisse, banque, mobile money, prévisions.', 2],
   crm: ['🤝 CRM', 'Prospects, pipeline commercial, relances, analyse.'],
   rh: ['🧑‍💼 Ressources humaines', 'Personnel, présences, congés, états de paie.'],
-  compta: ['📒 Comptabilité', 'SYSCOHADA : journaux, grand livre, balance, analytique.', 2]
+  compta: ['📒 Comptabilité', 'SYSCOHADA : journaux, grand livre, balance, analytique.', 2],
+  acces: ['🔐 Utilisateurs & profils', 'Profils de poste, modules, périmètre, affectations.', 3]
 };
 const RANK = { owner: 4, admin: 3, manager: 2, user: 1 };
 const allowedService = (k) => state.hasAny && (RANK[state.profile.role] || 1) >= (SERVICES[k][2] || 1);
@@ -41,11 +42,12 @@ function renderLogin(msg = '') {
 async function loadSession() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return renderLogin();
-  const [p, t, tm, um] = await Promise.all([
+  const [p, t, tm, um, ma] = await Promise.all([
     sb.from('profiles').select('full_name, role, active, tenant_id').eq('id', session.user.id).single(),
     sb.from('tenants').select('name').single(),
     sb.from('tenant_modules').select('module_code').eq('enabled', true),
-    sb.from('user_modules').select('module_code, level').eq('user_id', session.user.id)
+    sb.from('user_modules').select('module_code, level').eq('user_id', session.user.id),
+    sb.rpc('my_access')
   ]);
   if (p.error || !p.data?.active) { await sb.auth.signOut(); return renderLogin('Compte inactif ou introuvable.'); }
   state.profile = p.data;
@@ -56,9 +58,11 @@ async function loadSession() {
   state.levels = new Map((um.data || []).map((r) => [r.module_code, r.level]));
   const admin = ['owner', 'admin'].includes(p.data.role);
   state.admin = admin;
+  state.access = ma.data || { perms: [], scope: 'all' };
+  state.acctWrite = admin || (state.access.perms || []).includes('compta.write');
   state.allowed = new Set([...enabled].filter((c) => admin || mine.has(c)));
   state.canWrite = admin || [...state.levels.values()].some((l) => l === 'write' || l === 'admin');
-  state.hasAny = admin || mine.size > 0;
+  state.hasAny = admin || mine.size > 0 || state.acctWrite;
   refreshBell();
   clearInterval(state.timer);
   state.timer = setInterval(refreshBell, 60000);
@@ -72,7 +76,7 @@ async function refreshBell() {
 }
 
 function ctx() {
-  return { sb, uid: state.uid, tenantId: state.profile.tenant_id, role: state.profile.role, admin: state.admin, canWrite: state.canWrite, refreshBell,
+  return { sb, uid: state.uid, tenantId: state.profile.tenant_id, role: state.profile.role, admin: state.admin, acctWrite: state.acctWrite, canWrite: state.canWrite, refreshBell,
     modules: MODULES.filter((m) => state.allowed.has(m.code)) };
 }
 

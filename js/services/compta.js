@@ -3,7 +3,7 @@ import { MODULES } from '../modules.js';
 
 const POLES = MODULES.map((m) => [m.code, m.label]);
 
-export async function mount(root, { sb, admin }) {
+export async function mount(root, { sb, acctWrite: admin }) {
   const fail = (e) => toast(e?.message || 'Erreur', true);
   const act = async (p, ok, after) => { const { data, error } = await p; error ? fail(error) : (toast(ok), after(data)); };
   const tabs = el('nav', { className: 'tabs' }); const body = tidy(el('div')); root.replaceChildren(tabs, body);

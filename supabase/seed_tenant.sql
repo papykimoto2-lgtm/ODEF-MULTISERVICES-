@@ -20,3 +20,6 @@ select public.seed_compta(id) from public.tenants where slug = 'odef';
 
 -- CRM : pipeline commercial par défaut (9 étapes, configurables ensuite)
 select public.seed_crm(id) from public.tenants where slug = 'odef';
+
+-- Profils de poste (17 profils types)
+select public.seed_job_profiles(id) from public.tenants where slug = 'odef';
