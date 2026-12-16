@@ -146,3 +146,7 @@ td.indent{padding-left:1.6rem}
 .table-wrap.tall{max-height:380px;overflow:auto}
 .inline.wrap{display:flex;flex-wrap:wrap;gap:.8rem;align-items:end}
 .planbox ~ .table-wrap select{min-width:10rem}
+
+/* Documents de mission : impression */
+.docview table th{text-align:left;width:12rem}
+@media print{.noprint,nav,aside,header.page-h,.sidebar{display:none!important}.docview{margin:0}}
