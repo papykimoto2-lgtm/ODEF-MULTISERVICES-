@@ -1,6 +1,7 @@
 import { CFG } from '../../js/config.js';
 import { el, num, fmt, field, select, toast } from '../../js/ui.js';
 import { QSTATUS, badge, label, empty, today } from './common.js';
+import { planPanel } from './plan.js';
 
 export async function render(ctx, id) {
   return id ? editor(ctx, id === 'new' ? null : id) : list(ctx);
@@ -29,7 +30,8 @@ async function list({ sb, canWrite }) {
       canWrite && el('a', { className: 'btnlink', href: '#/devis/new', textContent: '+ Nouveau devis' })), q, chips, box);
 }
 
-async function editor({ sb, canWrite, fail }, id) {
+async function editor(ctx, id) {
+  const { sb, canWrite, fail } = ctx;
   let q = { client_name: '', title: '', coef: 1.25, tva_rate: 18, status: 'brouillon', valid_until: null, notes: '', project_id: null, number: 'Nouveau' };
   let lines = [{ designation: '', unit: 'u', qty: 1, unit_cost: 0 }];
   const pj = await sb.from('btp_projects').select('id, code, name').order('created_at', { ascending: false }).limit(200);
@@ -59,7 +61,7 @@ async function editor({ sb, canWrite, fail }, id) {
     [r.d, r.unit, r.qty, r.pu].forEach((n) => { n.disabled = !canWrite; n.oninput = calc; });
     const tr = el('tr', {}, el('td', {}, r.d), el('td', {}, r.unit), el('td', {}, r.qty), el('td', { className: 'noprint' }, r.pu), r.tot,
       el('td', { className: 'noprint' }, el('button', { type: 'button', className: 'ghost sm', textContent: '✕', ariaLabel: 'Retirer la ligne', disabled: !canWrite, onclick: () => { rowEls.splice(rowEls.indexOf(r), 1); tr.remove(); calc(); } })));
-    rowEls.push(r); tbody.append(tr);
+    r.tr = tr; rowEls.push(r); tbody.append(tr);
   };
   lines.forEach(addLine);
   f.coef.oninput = f.tva_rate.oninput = calc;
@@ -94,5 +96,9 @@ async function editor({ sb, canWrite, fail }, id) {
         const { error } = await sb.from('btp_quotes').delete().eq('id', id);
         error ? fail(error) : (location.hash = '#/devis');
       } })));
-  return el('div', { className: 'page' }, form);
+  const plan = canWrite && planPanel(ctx, { onApply: (ls, note) => {
+    if (rowEls.length === 1 && !rowEls[0].d.value.trim() && !num(rowEls[0].pu.value)) { rowEls[0].tr.remove(); rowEls.length = 0; }
+    ls.forEach((l) => addLine(l)); f.notes.value = [f.notes.value.trim(), note].filter(Boolean).join('\n'); calc();
+  } });
+  return el('div', { className: 'page' }, plan, form);
 }
