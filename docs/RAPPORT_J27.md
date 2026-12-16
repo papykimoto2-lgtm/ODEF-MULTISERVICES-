@@ -20,4 +20,4 @@ Statut : `production` Neon **inchangée**. PR #34 **non fusionnée**. `j27_delta
 3. Retour partiel sans restauration : rejouer les versions d'avant audit des fonctions (`trp_crew_guard`, `trp_set_vehicle_status`, `trp_order_dispatch`), supprimer les triggers `trp_trips_assign_guard` et `trp_trips_nodelete_docs`, remettre la FK documents en CASCADE.
 
 ## Résidus à nettoyer (sur accord)
-Branches Neon `test-j27` (avec données de test : véhicules `9996/9997/9998/9999 ZZ 99`, chauffeurs « Smoke », voyage `Conc-A`, client « Client Conc ») et `verif-restauration-j27`. Snapshot à conserver.
+Branches Neon `test-j27` (données de test persistantes : véhicule `9996 ZZ 99`, voyage `Conc-A`, client « Client Conc » ; les autres essais ont été annulés) et `verif-restauration-j27`. Snapshot à conserver.
