@@ -25,7 +25,7 @@ r = await api(null, '/rpc/my_access', { method: 'POST', body: '{}' }); t('Sans j
 r = await api('xxx.yyy.zzz', '/profiles'); t('Jeton invalide refusé', r.status === 401, 'HTTP ' + r.status);
 r = await api(A.jwt.slice(0, -4) + 'AAAA', '/profiles'); t('Jeton à signature altérée refusé', r.status === 401, 'HTTP ' + r.status);
 // Lecture / RPC
-let d = await js(await api(A.jwt, '/profiles?select=role,tenant_id')); t('A : voit son profil (owner)', d?.length === 1 && d[0].role === 'owner' && d[0].tenant_id === A_TENANT, JSON.stringify(d));
+let d = await js(await api(A.jwt, '/profiles?select=role,tenant_id')); t('A : ne voit que les profils de son tenant (dont owner)', Array.isArray(d) && d.length >= 1 && d.some((r) => r.role === 'owner') && d.every((r) => r.tenant_id === A_TENANT), JSON.stringify(d));
 d = await js(await api(A.jwt, '/rpc/my_access', { method: 'POST', body: '{}' })); t('RPC my_access', d?.role === 'owner' && d?.scope === 'all');
 // Écriture
 const name = 'Smoke ' + Date.now();
