@@ -1,4 +1,4 @@
-// Clé publique (anon) uniquement. Jamais de service_role ici.
+// Clés publiques uniquement. Jamais de clé secrète côté client.
 export const CFG = {
   SUPABASE_URL: '',
   SUPABASE_ANON_KEY: '',
