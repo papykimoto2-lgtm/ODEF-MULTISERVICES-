@@ -1,4 +1,5 @@
 import { CFG } from './config.js';
+import { createBackend } from './backend.js';
 import { MODULES, byCode } from './modules.js';
 import { unreadCount } from './services/notifications.js';
 
@@ -25,9 +26,7 @@ const el = (tag, props = {}, ...kids) => {
   kids.forEach((k) => n.append(k));
   return n;
 };
-const sb = CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY
-  ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } })
-  : null;
+const sb = createBackend(CFG);
 
 const state = { uid: null, bell: 0, profile: null, tenant: null, allowed: new Set(), levels: new Map(), fails: 0, lockUntil: 0 };
 

@@ -1,0 +1,66 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main, 'integration/**']
+  workflow_dispatch:
+    inputs:
+      neon:
+        description: Lancer le smoke Neon (secrets requis)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node --test tests/unit/*.test.mjs
+  sql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: ci
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: bash tests/run_sql.sh
+  neon-smoke:
+    if: github.event_name == 'workflow_dispatch' && inputs.neon
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: neon-test
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node tests/neon/smoke.mjs
+        env:
+          AUTH: ${{ secrets.NEON_AUTH_URL }}
+          REST: ${{ secrets.NEON_REST_URL }}
+          A_EMAIL: ${{ secrets.NEON_A_EMAIL }}
+          A_PW: ${{ secrets.NEON_A_PW }}
+          A_TENANT: ${{ secrets.NEON_A_TENANT }}
+          B_EMAIL: ${{ secrets.NEON_B_EMAIL }}
+          B_PW: ${{ secrets.NEON_B_PW }}
+          B_TENANT: ${{ secrets.NEON_B_TENANT }}

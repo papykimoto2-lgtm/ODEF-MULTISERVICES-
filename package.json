@@ -1,0 +1,11 @@
+{
+  "name": "odef-multiservices",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/unit/*.test.mjs",
+    "test:sql": "bash tests/run_sql.sh",
+    "test:neon": "node tests/neon/smoke.mjs"
+  },
+  "engines": { "node": ">=20" }
+}
