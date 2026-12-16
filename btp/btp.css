@@ -122,3 +122,8 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .bar i{background:linear-gradient(90deg,var(--b),#14b8a6)}.bar.over i{background:var(--ko)}
 @media(max-width:820px){.page-h{padding:14px 16px}.tabs{top:4px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* J15 — ingénierie */
+tr.grp td{background:color-mix(in srgb,var(--navy,#0f3d5e) 8%,transparent);font-weight:600}
+.panel.sub{margin-top:1rem}
+.panel.sub h4{margin:.2rem 0 .6rem}
