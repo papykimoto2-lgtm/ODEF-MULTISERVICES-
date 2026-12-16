@@ -14,14 +14,16 @@ const tag = (cls, t) => el('span', { className: 'badge b-' + cls, textContent: t
 // ---------- DQE / ouvrages / métrés / avancement ----------
 export async function dqePanel(ctx, id) {
   const { sb, canWrite, fail, reload } = ctx;
-  const [lots, works, prog, meas, sum] = await Promise.all([
+  const [lots, works, prog, meas, sum, lib, libc] = await Promise.all([
     sb.from('btp_lots').select('*').eq('project_id', id).order('code'),
     sb.from('btp_works').select('*').eq('project_id', id).order('code'),
     sb.from('btp_work_progress').select('work_id,qty_done,pct_done,amount_done').eq('project_id', id),
     sb.from('btp_measures').select('*').eq('project_id', id).order('created_at', { ascending: false }).limit(500),
-    sb.from('btp_dqe_summary').select('*').eq('project_id', id).maybeSingle()
+    sb.from('btp_dqe_summary').select('*').eq('project_id', id).maybeSingle(),
+    sb.from('btp_lib_items').select('id,code,designation,unit').eq('validated', true).order('code').limit(1000),
+    sb.from('btp_lib_components').select('item_id,coef,unit_cost').limit(10000)
   ]);
-  const err = lots.error || works.error || prog.error || meas.error || sum.error;
+  const err = lots.error || works.error || prog.error || meas.error || sum.error || lib.error || libc.error;
   if (err) throw err;
   const P = new Map(prog.data.map((x) => [x.work_id, x]));
   const s = sum.data || {}, done = prog.data.reduce((a, x) => a + num(x.amount_done), 0);
@@ -44,6 +46,14 @@ export async function dqePanel(ctx, id) {
     act(ctx, sb.from('btp_works').insert({ project_id: id, lot_id: w.lot.value, code: w.code.value.trim().toUpperCase(), designation: w.des.value.trim(), unit: w.unit.value, qty: num(w.qty.value), unit_price: num(w.pu.value),
       cost_materials: num(w.cm.value), cost_labor: num(w.cl.value), cost_equipment: num(w.ce.value), cost_subcontract: num(w.cs.value), site_overhead_rate: num(w.fc.value), general_overhead_rate: num(w.fg.value) }), 'Ouvrage ajouté'); } },
     w.lot, w.code, w.des, w.unit, w.qty, w.pu, w.cm, w.cl, w.ce, w.cs, w.fc, w.fg, el('button', { type: 'submit', textContent: 'Ajouter l\'ouvrage' })) : null);
+
+  // Ouvrage depuis la bibliothèque validée : déboursés recalculés côté serveur depuis les composants
+  const unitCost = (itemId) => libc.data.filter((c) => c.item_id === itemId).reduce((a, c) => a + num(c.coef) * num(c.unit_cost), 0);
+  const L = { lot: select(lots.data.map((l) => [l.id, `${l.code} · ${l.name}`]), lots.data[0]?.id), it: select(lib.data.map((x) => [x.id, `${x.code} · ${x.designation} (${x.unit}) — ${fmt(unitCost(x.id))}`]), lib.data[0]?.id),
+    qty: numIn('Quantité', { required: true }), pu: numIn('PU vente', { required: true }), fc: numIn('Frais chantier %', { max: 100 }), fg: numIn('Frais généraux %', { max: 100 }) };
+  const libForm = canWrite && lots.data.length && lib.data.length ? el('form', { className: 'inline wrap', onsubmit: (ev) => { ev.preventDefault();
+    act(ctx, sb.rpc('btp_work_from_library', { p_lot: L.lot.value, p_item: L.it.value, p_qty: num(L.qty.value), p_unit_price: num(L.pu.value), p_site_rate: num(L.fc.value), p_general_rate: num(L.fg.value) }), 'Ouvrage ajouté depuis la bibliothèque'); } },
+    el('b', { textContent: 'Depuis la bibliothèque :' }), L.lot, L.it, L.qty, L.pu, L.fc, L.fg, el('button', { type: 'submit', textContent: 'Ajouter' })) : null;
 
   const rows = lots.data.flatMap((l) => {
     const ws = works.data.filter((x) => x.lot_id === l.id), tot = ws.reduce((a, x) => a + num(x.amount), 0);
@@ -72,7 +82,7 @@ export async function dqePanel(ctx, id) {
       canWrite && x.validated && el('button', { className: 'ghost sm', textContent: 'Réviser', onclick: () => act(ctx, sb.rpc('btp_measure_revise', { p_measure: x.id }), 'Nouvelle révision créée') }))));
   const csv = () => downloadCsv([['Lot', 'Code', 'Désignation', 'U', 'Qté', 'PU', 'Montant', 'Réalisé %'], ...works.data.map((x) => [lots.data.find((l) => l.id === x.lot_id)?.code, x.code, x.designation, x.unit, x.qty, x.unit_price, x.amount, (P.get(x.id) || {}).pct_done || 0])], 'dqe.csv');
 
-  return el('div', {}, kpis, section('Lots', lotForm, lots.data.length ? null : empty('Aucun lot.', '📦')), section('DQE — ouvrages', workForm, dqe,
+  return el('div', {}, kpis, section('Lots', lotForm, lots.data.length ? null : empty('Aucun lot.', '📦')), section('DQE — ouvrages', libForm, workForm, dqe,
       works.data.length ? el('div', { className: 'actions' }, el('button', { className: 'ghost', textContent: 'Exporter CSV', onclick: csv })) : null),
     section('Métrés & quantités réalisées', measForm || empty('Ajoutez des ouvrages pour saisir des métrés.', '📏'), mrows.length ? table(['Ouvrage', 'Type', 'Libellé', 'Formule', 'Qté', 'Statut', ''], mrows) : null));
 }
