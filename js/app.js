@@ -13,6 +13,7 @@ const SERVICES = {
   crm: ['🤝 CRM', 'Prospects, pipeline commercial, relances, analyse.'],
   rh: ['🧑‍💼 Ressources humaines', 'Personnel, présences, congés, états de paie.'],
   compta: ['📒 Comptabilité', 'SYSCOHADA : journaux, grand livre, balance, analytique.', 2],
+  historique: ['🕘 Historique', 'Journal d\'audit : qui, quoi, quand, avant/après, motif.', 3],
   acces: ['🔐 Utilisateurs & profils', 'Profils de poste, modules, périmètre, affectations.', 3]
 };
 const RANK = { owner: 4, admin: 3, manager: 2, user: 1 };

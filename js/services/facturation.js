@@ -96,7 +96,7 @@ export async function mount(root, ctx) {
       totals, field('Notes', f.notes), s.invoice_footer && el('p', { className: 'muted', textContent: s.invoice_footer }),
       el('div', { className: 'actions' }, editable && el('button', { type: 'submit', textContent: 'Enregistrer' }),
         editable && id && el('button', { type: 'button', textContent: 'Émettre (comptabiliser)', onclick: () => confirm('Émettre : numéro définitif et écriture comptable. Continuer ?') && act(sb.rpc('acct_issue_invoice', { p_id: id }), (n) => 'Émise : ' + n, invoicesView) }),
-        canWrite && id && inv.doc_type === 'facture' && ['emise', 'payee_partielle'].includes(inv.status) && el('button', { type: 'button', className: 'ghost', textContent: 'Créer un avoir', onclick: () => act(sb.rpc('acct_credit_note', { p_invoice: id }), 'Avoir en brouillon', invoicesView) }),
+        canWrite && id && inv.doc_type === 'facture' && ['emise', 'payee_partielle'].includes(inv.status) && el('button', { type: 'button', className: 'ghost', textContent: 'Créer un avoir', onclick: () => { const why = prompt('Motif de l\'avoir (obligatoire) :'); if (!why?.trim()) return; act(sb.rpc('acct_credit_note', { p_invoice: id, p_reason: why.trim() }), (d) => (d ? 'Avoir en brouillon' : 'Demande de validation envoyée : refaites l\'action après approbation'), invoicesView); } }),
         editable && id && el('button', { type: 'button', className: 'danger', textContent: 'Supprimer le brouillon', onclick: () => confirm('Supprimer ?') && act(sb.from('acct_invoices').delete().eq('id', id), 'Supprimé', invoicesView) }),
         id && el('button', { type: 'button', className: 'ghost', textContent: 'Imprimer / PDF', onclick: () => print() }))), payBox);
   }
