@@ -63,7 +63,9 @@ select pg_temp.chk((select count(*) from trp_trip_crew where trip_id = :'t1') = 
 select pg_temp.fails(format($q$select trp_crew_set('%s','%s','convoyeur')$q$, :'t1', :'d2'), 'doublon équipage refusé');
 select pg_temp.fails(format($q$select trp_crew_set('%s','%s','convoyeur')$q$, :'t1', :'d1'), 'conducteur déjà affecté au voyage');
 select pg_temp.fails(format($q$select trp_crew_set('%s','%s','convoyeur')$q$, :'t1', :'d3'), 'visite médicale expirée refusée');
-insert into trp_trips(vehicle_id, driver_id, customer_id, trip_date, origin, destination, cargo, price) values (:'v1', null, :'c', current_date, 'Abidjan', 'Yamoussoukro', 'Légumes', 100000);
+insert into trp_vehicles(plate, name, kind, capacity_t, insurance_expiry, inspection_expiry) values ('3333 CC 01','Camion 2','camion',5,'2099-01-01','2099-01-01');
+select id as v1b from trp_vehicles where plate='3333 CC 01' \gset
+insert into trp_trips(vehicle_id, driver_id, customer_id, trip_date, origin, destination, cargo, price) values (:'v1b', null, :'c', current_date, 'Abidjan', 'Yamoussoukro', 'Légumes', 100000);
 select id as t2 from trp_trips where destination = 'Yamoussoukro' \gset
 select pg_temp.fails(format($q$select trp_crew_set('%s','%s','manutentionnaire')$q$, :'t2', :'d2'), 'personne déjà affectée à cette date');
 select trp_crew_set(:'t2', :'d4', 'accompagnateur');
