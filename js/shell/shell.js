@@ -13,31 +13,45 @@ export async function boot(app) {
   state.app = app;
   document.title = app.title;
   $('#brand-ico').textContent = app.icon; $('#brand-name').textContent = app.name;
-  $('#logout').addEventListener('click', async () => { await sb?.auth.signOut(); location.href = '../'; });
+  $('#logout').addEventListener('click', async () => { await sb?.auth.signOut(); try { localStorage.removeItem(CK()); } catch { /* ignoré */ } location.href = '../'; });
   window.addEventListener('hashchange', route);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js');
   await start();
 }
 
+const CK = () => 'odef.shell.' + state.app.module;
+const netErr = (e) => !navigator.onLine || /fetch|network|load failed/i.test(e?.message || '');
+const cached = () => { try { return JSON.parse(localStorage.getItem(CK()) || 'null'); } catch { return null; } };
+
 async function start() {
   if (!sb) return msg('Backend non configuré.', ['../', 'Retour au hub']);
-  const { data: { session } } = await sb.auth.getSession();
-  if (!session) return msg('Session expirée.', ['../', 'Se connecter au hub']);
-  const [p, t, tm, um] = await Promise.all([
-    sb.from('profiles').select('full_name, role, active, tenant_id').eq('id', session.user.id).single(),
-    sb.from('tenants').select('name').single(),
-    sb.from('tenant_modules').select('module_code').eq('enabled', true),
-    sb.from('user_modules').select('module_code, level').eq('user_id', session.user.id)
-  ]);
-  if (p.error || !p.data?.active) return msg('Profil inaccessible.', ['../', 'Retour au hub']);
-  const admin = ['owner', 'admin'].includes(p.data.role);
-  const enabled = new Set((tm.data || []).map((r) => r.module_code));
-  const lvl = (um.data || []).find((r) => r.module_code === state.app.module)?.level;
-  if (!enabled.has(state.app.module) || (!admin && !lvl)) return msg('Accès au module non autorisé.', ['../', 'Retour au hub']);
-  const level = admin ? 'admin' : lvl;
-  state.ctx = { sb, level, canWrite: level === 'write' || level === 'admin', admin: level === 'admin', uid: session.user.id, role: p.data.role, tenant: t.data?.name || CFG.COMPANY, fail: (e) => toast(e?.message || 'Erreur', true), reload: () => window.dispatchEvent(new Event('hashchange')) };
+  let session = null;
+  try { session = (await sb.auth.getSession()).data.session; } catch { /* hors ligne */ }
+  const mem = cached();
+  let uid, who, role, tenantName, level, offline = false;
+  if (!session && mem && !navigator.onLine) { ({ uid, who, role, tenantName, level } = mem); offline = true; }
+  else {
+    if (!session) return msg('Session expirée.', ['../', 'Se connecter au hub']);
+    const [p, t, tm, um] = await Promise.all([
+      sb.from('profiles').select('full_name, role, active, tenant_id').eq('id', session.user.id).single(),
+      sb.from('tenants').select('name').single(),
+      sb.from('tenant_modules').select('module_code').eq('enabled', true),
+      sb.from('user_modules').select('module_code, level').eq('user_id', session.user.id)
+    ]);
+    if (p.error && netErr(p.error) && mem?.uid === session.user.id) { ({ uid, who, role, tenantName, level } = mem); offline = true; }
+    else {
+      if (p.error || !p.data?.active) return msg('Profil inaccessible.', ['../', 'Retour au hub']);
+      const admin = ['owner', 'admin'].includes(p.data.role);
+      const enabled = new Set((tm.data || []).map((r) => r.module_code));
+      const lvl = (um.data || []).find((r) => r.module_code === state.app.module)?.level;
+      if (!enabled.has(state.app.module) || (!admin && !lvl)) return msg('Accès au module non autorisé.', ['../', 'Retour au hub']);
+      level = admin ? 'admin' : lvl; uid = session.user.id; role = p.data.role; tenantName = t.data?.name || CFG.COMPANY; who = p.data.full_name || 'Utilisateur';
+      try { localStorage.setItem(CK(), JSON.stringify({ uid, who, role, tenantName, level })); } catch { /* quota */ }   // affichage seulement : les droits restent portés par RLS
+    }
+  }
+  state.ctx = { sb, level, canWrite: level === 'write' || level === 'admin', admin: level === 'admin', uid, role, offline, tenant: tenantName, fail: (e) => toast(e?.message || 'Erreur', true), reload: () => window.dispatchEvent(new Event('hashchange')) };
   $('#tenant').textContent = state.ctx.tenant;
-  $('#who').textContent = `${p.data.full_name || 'Utilisateur'} · ${p.data.role}`;
+  $('#who').textContent = `${who} · ${role}${offline ? ' · hors ligne' : ''}`;
   $('#boot').hidden = true; $('#shell').hidden = false; $('#bottom').hidden = false;
   route();
 }

@@ -1,4 +1,4 @@
-// Usage : NEON_URL='postgresql://…' npm i @neondatabase/serverless ws https-proxy-agent && node neon/load.mjs neon/01_platform_neon.sql supabase/dist/all_0001_0028.sql
+// Usage : NEON_URL='postgresql://…' npm i @neondatabase/serverless ws https-proxy-agent && node neon/load.mjs neon/01_platform_neon.sql supabase/dist/all_0001_0029.sql
 // Chaque fichier s'exécute dans une transaction. Ne jamais committer l'URL de connexion.
 import { Client, neonConfig } from '@neondatabase/serverless';
 import ws from 'ws'; import fs from 'fs';
