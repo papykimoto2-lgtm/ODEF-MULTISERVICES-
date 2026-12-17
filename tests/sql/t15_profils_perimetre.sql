@@ -97,7 +97,7 @@ select trp_start_trip(id) from trp_trips where destination='Anyama';
 select 'statut mission: '||status from trp_trips;
 do $$ begin perform trp_start_trip((select id from trp_trips where destination='Bingerville')); raise notice 'FAIL mission autre chauffeur'; exception when others then raise notice 'OK mission d''un autre: %', sqlerrm; end $$;
 do $$ begin insert into trp_trips(vehicle_id,customer_id,origin,destination) select (select id from trp_vehicles limit 1), id, 'AA','BB' from btp_projects limit 0; insert into trp_trips(vehicle_id,project_id,origin,destination) values ((select id from trp_vehicles limit 1),'00000000-0000-0000-0000-0000000000ff','AA','BB'); raise notice 'FAIL creation mission'; exception when others then raise notice 'OK chauffeur ne cree pas de mission: %', sqlerrm; end $$;
-insert into trp_costs(vehicle_id,kind,amount,liters) select id,'carburant',25000,30 from trp_vehicles;
+insert into trp_costs(vehicle_id,kind,amount,liters) select id,'entretien',25000,null from trp_vehicles;
 select 'frais carburant saisi: '||count(*) from trp_costs;
 do $$ begin insert into trp_costs(vehicle_id,kind,amount) values ((select id from trp_vehicles where plate='BB-222-CI' union all select '00000000-0000-0000-0000-0000000000ff' limit 1),'autre',1); raise notice 'FAIL frais autre vehicule'; exception when others then raise notice 'OK frais vehicule non affecte: %', sqlerrm; end $$;
 do $$ begin perform trp_link_driver((select id from trp_drivers limit 1),'00000000-0000-0000-0000-000000000004'); raise notice 'FAIL auto-liaison'; exception when others then raise notice 'OK chauffeur ne se lie pas: %', sqlerrm; end $$;

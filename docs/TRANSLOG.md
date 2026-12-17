@@ -58,3 +58,16 @@ Migration `0024_translog_suivi.sql`. Interface `#/suivi` et `#/suivi/<voyage>`.
 - Géofencing : événements indicatifs (navigateur, non vérifiés) si précision ≤ 100 m et horodatage récent ; vérifiés seulement via boîtier.
 - Livraison : réceptionnaire (≥ 3 car.) obligatoire en RPC et en CHECK base.
 - Données existantes `gps` → `navigateur`, `verified` remis à faux. Aucune migration sur Neon `production`.
+
+## J29 — Carburant, péages et dépenses de route
+
+Migration `0026_translog_depenses.sql`. Interface `#/depenses`.
+
+- **Source unique** des coûts de route : `trp_expenses` (carburant, péage, stationnement, frais de route, réparation de route, autre). Chaque dépense : véhicule, voyage (optionnel), date, montant entier en F CFA, justificatif (n° ou document) **ou** motif d'absence ≥ 5 car., auteur, horodatage.
+- **Circuit** : saisie (`saisi`) → validation par un rang ≥ 2 (différent du saisisseur, sauf rang ≥ 3) → `valide` ; rejet motivé (resaisie possible) ; annulation motivée (`annule`, immuable). Aucune suppression ; une dépense validée n'est plus modifiable (trigger).
+- **Anti double imputation** : un justificatif (n°, insensible à la casse) = une dépense active par nature ; doublon probable refusé ; `trp_trip_costs_sync` recalcule `fuel_cost`/`other_cost` du voyage depuis les dépenses validées (recalcul, jamais cumul) ; `trp_costs` refuse désormais carburant et péage (historique conservé) ; `costs_total` d'un véhicule = historique + dépenses validées.
+- **Contrôles** : prix au litre 50–10 000 F ; plein complet = kilométrage obligatoire ; kilométrage cohérent avec les relevés voisins ; date ≤ aujourd'hui et ≤ 120 jours.
+- **Consommation** `trp_fuel_consumption` : méthode plein à plein (pleins partiels inclus), L/100 km, coût/km, alerte si > moyenne des 5 intervalles précédents + seuil (`fuel_alert_pct`, 25 % par défaut, rang 3).
+- **Rentabilité** `trp_trip_profit` : prix, coûts réels par nature, budget prévisionnel (`trp_trip_budget_set`, rang 2), marge, % de marge, coût/km, base de calcul (dépenses validées ou coût déclaré hérité).
+- **Comptabilité** : aucune écriture au grand livre en J29 (comptes SYSCOHADA de carburant/péages à valider avec l'expert-comptable). Les coûts validés portent véhicule, voyage, projet et pôle (`trp_expense_view`) pour la comptabilité analytique ; le rattachement comptable futur devra marquer les dépenses déjà imputées.
+- **Limites** : pas de téléversement du justificatif dans l'interface (n° ou motif ; le champ `receipt_doc` accepte un document existant) ; coûts déclarés d'un voyage écrasés par le recalcul dès qu'une dépense est validée (ancienne valeur dans l'audit) ; alerte de prix au litre indicative ; aucun E2E navigateur ; aucune migration sur Neon `production`.
