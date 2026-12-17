@@ -7,7 +7,7 @@ db="erp_conc_$$"
 psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
 trap 'psql -qX -d postgres -c "drop database $db" >/dev/null' EXIT
 P="psql -qX -d $db -v ON_ERROR_STOP=1"
-{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0028.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
+{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0029.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
 $P >/dev/null <<'SQL'
 insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000002','m@t.test','x');
 insert into tenants(id,name,slug) values ('aaaaaaaa-0000-0000-0000-000000000001','ODEF','odef');
@@ -209,4 +209,12 @@ act "select trp_stop_deliver('$ST', null, 'Réceptionnaire A');" & act "select t
 ev=$(psql -qXAt -d $db -c "select count(*) from trp_trip_events where kind = 'livraison' and trip_id = '$T1'")
 if [ "$ev" != 1 ]; then echo "FAIL concurrence livraison : $ev preuves (attendu 1)"; exit 1; fi
 echo "PASS concurrence livraison : 1 preuve sur 2 livraisons simultanées"
+# Scénario 9 (J32) : même lot hors ligne envoyé deux fois en simultané (réseau instable) → une seule application
+OP=$(cat /proc/sys/kernel/random/uuid)
+BATCH="[{\"op_id\":\"$OP\",\"kind\":\"event\",\"trip\":\"$T1\",\"event_kind\":\"note\",\"note\":\"Note hors ligne unique\"}]"
+act "select trp_sync_apply('$BATCH'::jsonb);" & act "select trp_sync_apply('$BATCH'::jsonb);" & wait
+ne=$(psql -qXAt -d $db -c "select count(*) from trp_trip_events where note = 'Note hors ligne unique'")
+nl=$(psql -qXAt -d $db -c "select count(*) from trp_sync_ops where op_id = '$OP' and status = 'applied'")
+if [ "$ne" != 1 ] || [ "$nl" != 1 ]; then echo "FAIL concurrence synchronisation : $ne événements, $nl entrées (attendu 1, 1)"; exit 1; fi
+echo "PASS concurrence synchronisation : lot rejoué en simultané appliqué une seule fois"
 if [ "$n" = 1 ]; then echo "PASS concurrence : 1 affectation sur 2 tentatives simultanées"; else echo "FAIL concurrence : $n affectations (attendu 1)"; exit 1; fi
