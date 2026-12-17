@@ -157,8 +157,8 @@ begin
     when 'rebar_mass' then jsonb_build_object('mass_kg','kg','unit_mass_kg_m','kg/m','diameter_mm','mm','length_m','m')
     when 'longitudinal_slope' then jsonb_build_object('slope_percent','%','delta_elevation_m','m','horizontal_distance_m','m')
     when 'manning_open_channel' then jsonb_build_object('discharge_m3_s','m³/s','velocity_m_s','m/s','area_m2','m²','hydraulic_radius_m','m')
-    else raise exception 'formule non prise en charge : %', p_formula;
-  end case;
+    else '{}'::jsonb
+  end;
   insert into public.btp_calculations(project_id,formula_code,inputs,outputs,units,assumptions,reference_code)
     values (p_project,p_formula,p_inputs,v_outputs,v_units,trim(p_assumptions),nullif(trim(p_reference),'')) returning id into v_id;
   perform public.log_action('calculation.created','btp','btp_calculations',v_id::text,
