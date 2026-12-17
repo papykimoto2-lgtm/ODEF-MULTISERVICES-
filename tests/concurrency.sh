@@ -7,7 +7,7 @@ db="erp_conc_$$"
 psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
 trap 'psql -qX -d postgres -c "drop database $db" >/dev/null' EXIT
 P="psql -qX -d $db -v ON_ERROR_STOP=1"
-{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0027.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
+{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0028.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
 $P >/dev/null <<'SQL'
 insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000002','m@t.test','x');
 insert into tenants(id,name,slug) values ('aaaaaaaa-0000-0000-0000-000000000001','ODEF','odef');
@@ -171,4 +171,42 @@ act "select trp_maint_order_close('$O4', null, 10000, 5000, 'F-C1', null);" & ac
 k=$(psql -qXAt -d $db -c "select count(*) from trp_costs where maintenance_order_id = '$O4'")
 if [ "$k" != 1 ]; then echo "FAIL concurrence clôture : $k coûts (attendu 1)"; exit 1; fi
 echo "PASS concurrence clôture : 1 coût sur 2 clôtures simultanées"
+# Scénario 6 (J31) : deux chargements simultanés dépassant le stock → un seul réussit, stock jamais négatif
+M='00000000-0000-0000-0000-000000000002'
+q() { psql -qXAt -d $db -v ON_ERROR_STOP=1 -c "set role authenticated; select set_config('request.jwt.claims','{\"sub\":\"$M\",\"role\":\"authenticated\"}',false); $1" | tail -1; }
+W1=$(q "select trp_wh_save(null,'CC1','Entrepôt conc','propre',null,null,null,null);")
+I1=$(q "select trp_wh_item_save(null,'CONC-1','Article conc','sac',null);")
+q "select trp_wh_receive('$W1','$I1',100,'BR-CONC');" >/dev/null
+V1=$(psql -qXAt -d $db -c "select id from trp_vehicles where plate='1111 AA 01'")
+V2=$(psql -qXAt -d $db -c "select id from trp_vehicles where plate='2222 AA 01'")
+T1=$(psql -qXAt -d $db -c "select id from trp_trips where destination='Bouake'")
+T2=$(psql -qXAt -d $db -c "select id from trp_trips where destination='Daloa'")
+TRA=$(q "select trp_tour_create('$T1','$W1');")
+TRB=$(q "select trp_tour_create('$T2','$W1');")
+for TR in $TRA $TRB; do q "select trp_stop_add('$TR','Client','Plateau',null,null,null,null,'[{\"item\":\"$I1\",\"qty\":60}]'::jsonb);" >/dev/null; done
+act "select trp_tour_load('$TRA');" & act "select trp_tour_load('$TRB');" & wait
+ch=$(psql -qXAt -d $db -c "select count(*) from trp_tours where status = 'chargee'")
+sq=$(psql -qXAt -d $db -c "select qty::int from trp_wh_stock where warehouse_id = '$W1'")
+bal=$(psql -qXAt -d $db -c "select count(*) from trp_wh_balance_check")
+if [ "$ch" != 1 ] || [ "$sq" != 40 ] || [ "$bal" != 0 ]; then echo "FAIL concurrence chargement : $ch chargées, stock $sq, écarts $bal (attendu 1, 40, 0)"; exit 1; fi
+echo "PASS concurrence chargement : 1 tournée sur 2, stock 40, registre cohérent"
+# Scénario 7 (J31) : deux transferts simultanés drainant le même stock → un seul réussit
+W2=$(q "select trp_wh_save(null,'CC2','Entrepôt conc 2','propre',null,null,null,null);")
+act "select trp_wh_transfer('$W1','$W2','$I1',30);" & act "select trp_wh_transfer('$W1','$W2','$I1',30);" & wait
+a=$(psql -qXAt -d $db -c "select qty::int from trp_wh_stock where warehouse_id = '$W1'")
+b=$(psql -qXAt -d $db -c "select coalesce(sum(qty),0)::int from trp_wh_stock where warehouse_id = '$W2'")
+bal=$(psql -qXAt -d $db -c "select count(*) from trp_wh_balance_check")
+if [ "$a" != 10 ] || [ "$b" != 30 ] || [ "$bal" != 0 ]; then echo "FAIL concurrence transfert : source $a, cible $b, écarts $bal (attendu 10, 30, 0)"; exit 1; fi
+echo "PASS concurrence transfert : 1 transfert sur 2, stock jamais négatif"
+# Scénario 8 (J31) : double livraison simultanée du même arrêt → une seule
+TRL=$TRA
+ST=$(psql -qXAt -d $db -c "select id from trp_stops where tour_id = '$TRL'")
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+update trp_trips set status = 'en_cours' where id = '$T1';
+update trp_tours set status = 'en_cours' where id = '$TRL';
+SQL
+act "select trp_stop_deliver('$ST', null, 'Réceptionnaire A');" & act "select trp_stop_deliver('$ST', null, 'Réceptionnaire B');" & wait
+ev=$(psql -qXAt -d $db -c "select count(*) from trp_trip_events where kind = 'livraison' and trip_id = '$T1'")
+if [ "$ev" != 1 ]; then echo "FAIL concurrence livraison : $ev preuves (attendu 1)"; exit 1; fi
+echo "PASS concurrence livraison : 1 preuve sur 2 livraisons simultanées"
 if [ "$n" = 1 ]; then echo "PASS concurrence : 1 affectation sur 2 tentatives simultanées"; else echo "FAIL concurrence : $n affectations (attendu 1)"; exit 1; fi
