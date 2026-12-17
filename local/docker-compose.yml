@@ -10,7 +10,7 @@ services:
     volumes:
       - dbdata:/var/lib/postgresql/data
       - ./db/01_platform.sql:/docker-entrypoint-initdb.d/01_platform.sql:ro
-      - ../supabase/dist/all_0001_0030.sql:/docker-entrypoint-initdb.d/02_schema.sql:ro
+      - ../supabase/dist/all_0001_0031.sql:/docker-entrypoint-initdb.d/02_schema.sql:ro
       - ./db/03_demo.sql:/docker-entrypoint-initdb.d/03_demo.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d odef"]
