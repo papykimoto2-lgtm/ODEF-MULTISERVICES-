@@ -68,3 +68,15 @@ La bibliothèque des postes de plans reconnaît déjà quelques postes génériq
 ## Livraison de cette étape
 
 La navigation « Domaines BTP » expose les huit domaines et les neuf moteurs transversaux. Les modules existants renvoient vers leurs écrans actuels ; les autres disposent d'une fiche de périmètre explicite. Aucun schéma de production n'est modifié.
+
+
+## J31 — Classification multi-domain des projets
+
+Le socle de données introduit désormais :
+- un catalogue partagé et administré des huit domaines BTP ;
+- un catalogue de disciplines rattachées à leur domaine (ex. chaussées → routes, drainage → hydraulique) ;
+- une table d'affectation projet/domaine/discipline, tenant-scoped, avec domaine principal et note ;
+- des contraintes référentielles empêchant d'associer une discipline au mauvais domaine ;
+- RLS, droits BTP et audit des affectations.
+
+La colonne historique `btp_projects.kind` est conservée sans réécriture : les anciennes valeurs restent valides. La classification multi-domaines devient le référentiel métier extensible ; les écrans de création/édition doivent être raccordés dans le lot UI suivant. Le bundle SQL et la suite de non-régression J31 sont mis à jour. Aucune migration n'est appliquée à Neon production.
