@@ -9,7 +9,7 @@ printf '%s\nselect pg_temp.chk(true,%s);\nselect pg_temp.chk(1=2,%s);\n' "$H" "'
 printf '%s\nselect pg_temp.chk(true,%s);\nselect 1/0;\n' "$H" "'ok'" > "$d/s_err.sql"
 printf 'select 1;\n' > "$d/s_empty.sql"
 bad=0
-SUITE_DIR=$d bash tests/run_sql.sh s_ok >/dev/null 2>&1 && echo "PASS suite saine acceptée" || { echo "FAIL suite saine refusée"; bad=1; }
+SUITE_DIR=$d bash tests/run_sql.sh s_ok >"$d/healthy.log" 2>&1 && echo "PASS suite saine acceptée" || { echo "FAIL suite saine refusée"; cat "$d/healthy.log"; bad=1; }
 for s in s_false s_err s_empty; do
   SUITE_DIR=$d bash tests/run_sql.sh $s >/dev/null 2>&1 && { echo "FAIL $s accepté"; bad=1; } || echo "PASS $s rejeté"
 done
