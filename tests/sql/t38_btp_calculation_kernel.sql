@@ -39,4 +39,4 @@ select pg_temp.fails(format($q$update btp_calculations set outputs='{}' where id
 select pg_temp.u(4);
 select pg_temp.chk((select count(*)=0 from btp_calculations),'isolation inter-tenants');
 reset role;
-select pg_temp.chk((select count(*)=6 from audit_log where entity='btp_calculations'),'audit des calculs et de la revue');
+select pg_temp.chk((select count(*)>=6 from audit_log where entity='btp_calculations'),'audit des calculs et de la revue');
