@@ -7,7 +7,7 @@ db="erp_conc_$$"
 psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
 trap 'psql -qX -d postgres -c "drop database $db" >/dev/null' EXIT
 P="psql -qX -d $db -v ON_ERROR_STOP=1"
-{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0032.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
+{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0033.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
 $P >/dev/null <<'SQL'
 insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000002','m@t.test','x');
 insert into tenants(id,name,slug) values ('aaaaaaaa-0000-0000-0000-000000000001','ODEF','odef');
@@ -248,3 +248,14 @@ ni=$(psql -qXAt -d $db -c "select count(*) from acct_invoices where pole = 'tran
 nl=$(psql -qXAt -d $db -c "select count(*) from acct_invoice_lines where designation like '%Facturation conc%'")
 if [ "$ni" != 1 ] || [ "$nl" != 1 ]; then echo "FAIL concurrence facturation : $ni facture liée, $nl lignes (attendu 1, 1)"; exit 1; fi
 echo "PASS concurrence facturation : 1 facture sur 2 demandes simultanées"
+# Scénario 12 (J36) : deux contrats qui se chevauchent activés en simultané → un seul actif
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+insert into trp_contracts(tenant_id,customer_id,label,valid_from,valid_to) values ('aaaaaaaa-0000-0000-0000-000000000001','$CU','Contrat conc A',current_date,current_date+100),('aaaaaaaa-0000-0000-0000-000000000001','$CU','Contrat conc B',current_date+10,current_date+200);
+insert into trp_rate_lines(tenant_id,contract_id,origin,destination,basis,unit_price) select tenant_id,id,'Abidjan','Bouake','voyage',1000 from trp_contracts where label like 'Contrat conc%';
+SQL
+KA=$(psql -qXAt -d $db -c "select id from trp_contracts where label='Contrat conc A'"); KB=$(psql -qXAt -d $db -c "select id from trp_contracts where label='Contrat conc B'")
+act2() { psql -qXAt -d $db -c "set role authenticated; select set_config('request.jwt.claims','{\"sub\":\"$O\",\"role\":\"authenticated\"}',false); select trp_contract_activate('$1'); select pg_sleep(1.5);" >/dev/null 2>&1; }
+act2 "$KA" & act2 "$KB" & wait
+na=$(psql -qXAt -d $db -c "select count(*) from trp_contracts where label like 'Contrat conc%' and status = 'actif'")
+if [ "$na" != 1 ]; then echo "FAIL concurrence contrats : $na actifs (attendu 1)"; exit 1; fi
+echo "PASS concurrence contrats : 1 contrat actif sur 2 activations chevauchantes"

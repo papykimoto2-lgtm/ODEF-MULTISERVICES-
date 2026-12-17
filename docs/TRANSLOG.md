@@ -132,3 +132,11 @@ Migration `0027_translog_maintenance.sql`. Interface `#/maintenance`.
 - Incidents : `trp_incident_open` / `trp_incident_status` (clôture motivée), numérotation INC-AAAA-n.
 - Vue `trp_compliance_view`, interface `#/conformite`.
 - Limites : pas de contrôle par essieu individuel (PTAC global uniquement) ; pesées saisies manuellement (pas d'interface pont-bascule) ; incident chauffeur depuis l'app terrain non encore branché ; temps de conduite/repos non traité (lot ultérieur).
+
+## J36 — Tarification contractuelle (migration 0033)
+
+- `trp_contracts` (brouillon → actif → clos, numéro CTT-AA-n, validation admin/owner, pas de chevauchement par client, verrou consultatif) ; `trp_rate_lines` (origine/destination jokers, base voyage | tonne | km | tonne-km, minimum de perception, type de véhicule) verrouillées hors brouillon.
+- Indexation carburant : `trp_fuel_prices` (indice daté, source obligatoire, immuable) ; surcharge = part indexée × (indice du jour − base) / base, appliquée à la date de transport.
+- `trp_contract_quote` (lecture, décomposition base / minimum / carburant / total), `trp_order_price_from_contract` (commande → devis avec contrat, ligne et décomposition tracés ; la confirmation reste humaine).
+- Interface `#/tarifs` (contrats, grille, indice, simulateur) et bouton « Chiffrer selon le contrat » dans la commande.
+- Aucun tarif ni indice préchargé. Limites : pas de remises de volume, pas de tarif par période de l'année, devis contractuel sans coûts prévisionnels (marge non calculée), pas d'avenant (clore et recréer), TVA gérée à la facturation.

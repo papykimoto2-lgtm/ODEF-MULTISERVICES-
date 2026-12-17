@@ -4,9 +4,9 @@
 set -u
 cd "$(dirname "$0")/.."
 DIR=${SUITE_DIR:-tests/sql}   # SUITE_DIR : auto-test du runner
-DIST=supabase/dist/all_0001_0032.sql
-declare -A MIN=([t14_btp_v2]=35 [t15_profils_perimetre]=29 [t16_tracabilite]=33 [t17_securite_schema]=18 [t18_btp_engineering]=29 [t19_finance_pole]=30 [t20_pole_compta]=14 [t21_pole_od_fec]=22 [t22_btp_library]=18 [t23_btp_avenants_os]=24 [t24_translog_commandes]=22 [t25_translog_flotte_docs]=24 [t26_translog_securisation]=10 [t27_translog_suivi]=35 [t28_translog_suivi_durcissement]=18 [t29_translog_depenses]=55 [t30_translog_maintenance]=55 [t31_translog_entrepots]=70 [t32_translog_chauffeur]=44 [t33_poles_interconnexion]=32 [t34_translog_facturation]=25 [t35_translog_conformite]=25)
-SUITES=("${@:-t14_btp_v2 t15_profils_perimetre t16_tracabilite t17_securite_schema t18_btp_engineering t19_finance_pole t20_pole_compta t21_pole_od_fec t22_btp_library t23_btp_avenants_os t24_translog_commandes t25_translog_flotte_docs t26_translog_securisation t27_translog_suivi t28_translog_suivi_durcissement t29_translog_depenses t30_translog_maintenance t31_translog_entrepots t32_translog_chauffeur t33_poles_interconnexion t34_translog_facturation t35_translog_conformite}")
+DIST=supabase/dist/all_0001_0033.sql
+declare -A MIN=([t14_btp_v2]=35 [t15_profils_perimetre]=29 [t16_tracabilite]=33 [t17_securite_schema]=18 [t18_btp_engineering]=29 [t19_finance_pole]=30 [t20_pole_compta]=14 [t21_pole_od_fec]=22 [t22_btp_library]=18 [t23_btp_avenants_os]=24 [t24_translog_commandes]=22 [t25_translog_flotte_docs]=24 [t26_translog_securisation]=10 [t27_translog_suivi]=35 [t28_translog_suivi_durcissement]=18 [t29_translog_depenses]=55 [t30_translog_maintenance]=55 [t31_translog_entrepots]=70 [t32_translog_chauffeur]=44 [t33_poles_interconnexion]=32 [t34_translog_facturation]=25 [t35_translog_conformite]=25 [t36_translog_tarification]=34)
+SUITES=("${@:-t14_btp_v2 t15_profils_perimetre t16_tracabilite t17_securite_schema t18_btp_engineering t19_finance_pole t20_pole_compta t21_pole_od_fec t22_btp_library t23_btp_avenants_os t24_translog_commandes t25_translog_flotte_docs t26_translog_securisation t27_translog_suivi t28_translog_suivi_durcissement t29_translog_depenses t30_translog_maintenance t31_translog_entrepots t32_translog_chauffeur t33_poles_interconnexion t34_translog_facturation t35_translog_conformite t36_translog_tarification}")
 read -ra SUITES <<<"${SUITES[*]}"
 cmp -s "$DIST" <(cat supabase/migrations/0*.sql) || { echo "FAIL dist != migrations"; exit 1; }
 rc=0
