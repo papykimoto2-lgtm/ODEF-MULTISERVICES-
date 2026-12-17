@@ -46,7 +46,7 @@ export async function render(ctx, selected = null) {
       el('div', { className: 'panel' },
         el('span', { className: 'badge b-planned', textContent: 'Module prépositionné — développement non démarré' }),
         el('h3', { textContent: 'Périmètre fonctionnel prévu' }),
-        el('ul', {}, ...m.items.map((x) => el('li', { textContent: x })),
+        el('ul', {}, ...m.items.map((x) => el('li', { textContent: x }))),
         el('p', { className: 'muted', textContent: 'Cette fiche prépare la navigation et le périmètre. Elle ne simule aucun calcul et ne prétend pas que les fonctions sont déjà opérationnelles.' })),
       el('p', { className: 'muted', textContent: 'Les données, règles de calcul, contrôles métiers, habilitations et tests seront définis dans le lot de développement correspondant.' }));
   }
