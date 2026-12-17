@@ -7,7 +7,7 @@ db="erp_conc_$$"
 psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
 trap 'psql -qX -d postgres -c "drop database $db" >/dev/null' EXIT
 P="psql -qX -d $db -v ON_ERROR_STOP=1"
-{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0029.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
+{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0030.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
 $P >/dev/null <<'SQL'
 insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000002','m@t.test','x');
 insert into tenants(id,name,slug) values ('aaaaaaaa-0000-0000-0000-000000000001','ODEF','odef');
@@ -217,4 +217,18 @@ ne=$(psql -qXAt -d $db -c "select count(*) from trp_trip_events where note = 'No
 nl=$(psql -qXAt -d $db -c "select count(*) from trp_sync_ops where op_id = '$OP' and status = 'applied'")
 if [ "$ne" != 1 ] || [ "$nl" != 1 ]; then echo "FAIL concurrence synchronisation : $ne événements, $nl entrées (attendu 1, 1)"; exit 1; fi
 echo "PASS concurrence synchronisation : lot rejoué en simultané appliqué une seule fois"
+# Scénario 10 (J33) : deux demandes de transport simultanées pour la même vente → un seul ordre
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+insert into tenant_modules select id,'materiaux' from tenants on conflict do nothing;
+insert into user_modules values ('$M','materiaux','write') on conflict do nothing;
+insert into mat_products(tenant_id,ref,name,unit,sale_price,stock_qty) values ('aaaaaaaa-0000-0000-0000-000000000001','CONC-M','Matériau conc','sac',1000,100);
+SQL
+PR=$(psql -qXAt -d $db -c "select id from mat_products where ref='CONC-M'")
+CU=$(psql -qXAt -d $db -c "select id from parties limit 1")
+SL=$(q "select mat_save_sale(jsonb_build_object('channel','livraison','customer_id','$CU','delivery_address','Zone conc'), jsonb_build_array(jsonb_build_object('product_id','$PR','qty',5,'unit_price',1000)));")
+q "select mat_confirm_sale('$SL');" >/dev/null
+act "select ops_sale_request_transport('$SL');" & act "select ops_sale_request_transport('$SL');" & wait
+no=$(psql -qXAt -d $db -c "select count(*) from trp_orders where source_id = '$SL'")
+if [ "$no" != 1 ]; then echo "FAIL concurrence demande de transport : $no ordres (attendu 1)"; exit 1; fi
+echo "PASS concurrence demande de transport : 1 ordre sur 2 demandes simultanées"
 if [ "$n" = 1 ]; then echo "PASS concurrence : 1 affectation sur 2 tentatives simultanées"; else echo "FAIL concurrence : $n affectations (attendu 1)"; exit 1; fi
