@@ -7,7 +7,7 @@ db="erp_conc_$$"
 psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
 trap 'psql -qX -d postgres -c "drop database $db" >/dev/null' EXIT
 P="psql -qX -d $db -v ON_ERROR_STOP=1"
-{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0026.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
+{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0027.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
 $P >/dev/null <<'SQL'
 insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000002','m@t.test','x');
 insert into tenants(id,name,slug) values ('aaaaaaaa-0000-0000-0000-000000000001','ODEF','odef');
@@ -121,4 +121,54 @@ c=$(psql -qXAt -d $db -c "select fuel_cost from trp_trips where id = '$TID'")
 a=$(psql -qXAt -d $db -c "select count(*) from audit_log where entity = 'trp_expenses' and entity_id = '$FID' and action = 'UPDATE'")
 if [ "$v" != 1 ] || [ "$c" != 30000 ] || [ "$a" != 1 ]; then echo "FAIL concurrence validation : valide=$v coût=$c mises à jour=$a (attendu 1 / 30000 / 1)"; exit 1; fi
 echo "PASS concurrence validation : 1 validation sur 2, coût du voyage 30 000 (non cumulé)"
+# Scénario 5 (J30) : démarrage de voyage et démarrage de maintenance simultanés sur un même véhicule → un seul gagne ; double clôture → un seul coût
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+insert into trp_vehicles(tenant_id,plate,name,kind,capacity_t) values ('aaaaaaaa-0000-0000-0000-000000000001','3333 AA 03','V3','camion',5);
+insert into trp_trips(tenant_id,vehicle_id,customer_id,trip_date,origin,destination,cargo,price)
+  values ('aaaaaaaa-0000-0000-0000-000000000001',(select id from trp_vehicles where plate='3333 AA 03'),(select id from parties limit 1),current_date,'Abidjan','Korhogo','Sacs',1000);
+SQL
+V3=$(psql -qXAt -d $db -c "select id from trp_vehicles where plate='3333 AA 03'")
+T3=$(psql -qXAt -d $db -c "select id from trp_trips where destination='Korhogo'")
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+set role authenticated;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","role":"authenticated"}',false);
+select trp_maint_order_open('$V3','correctif','Panne conc','x',null,current_date,current_date + 1);
+SQL
+O3=$(psql -qXAt -d $db -c "select id from trp_maintenance_orders where title = 'Panne conc'")
+act() { # $1 = requête
+  psql -qXAt -d $db -v ON_ERROR_STOP=0 <<SQL >/dev/null 2>&1
+set role authenticated;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","role":"authenticated"}',false);
+begin;
+$1
+select pg_sleep(1.5);
+commit;
+SQL
+}
+act "select trp_start_trip('$T3');" & sleep 0.4; act "select trp_maint_order_start('$O3');" & wait   # le voyage prend le verrou en premier
+w=$(psql -qXAt -d $db -c "select (select count(*) from trp_trips where id = '$T3' and status = 'en_cours') + (select count(*) from trp_maintenance_orders where id = '$O3' and status = 'en_cours')")
+st=$(psql -qXAt -d $db -c "select status from trp_vehicles where id = '$V3'")
+if [ "$w" != 1 ]; then echo "FAIL concurrence maintenance/voyage : $w démarrages (attendu 1), véhicule $st"; exit 1; fi
+echo "PASS concurrence maintenance/voyage : 1 démarrage sur 2 (véhicule $st)"
+# double clôture d'un même ordre
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+update trp_trips set status = 'annule' where id = '$T3';
+update trp_vehicles set status = 'disponible' where id = '$V3';
+update trp_maintenance_orders set status = 'annule', cancel_reason = 'reset test', closed_by = null where id = '$O3' and status <> 'en_cours';
+SQL
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+set role authenticated;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","role":"authenticated"}',false);
+select trp_maint_order_open('$V3','correctif','Panne clôture','x',null,current_date,current_date + 1);
+SQL
+O4=$(psql -qXAt -d $db -c "select id from trp_maintenance_orders where title = 'Panne clôture'")
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+set role authenticated;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","role":"authenticated"}',false);
+select trp_maint_order_start('$O4');
+SQL
+act "select trp_maint_order_close('$O4', null, 10000, 5000, 'F-C1', null);" & act "select trp_maint_order_close('$O4', null, 10000, 5000, 'F-C2', null);" & wait
+k=$(psql -qXAt -d $db -c "select count(*) from trp_costs where maintenance_order_id = '$O4'")
+if [ "$k" != 1 ]; then echo "FAIL concurrence clôture : $k coûts (attendu 1)"; exit 1; fi
+echo "PASS concurrence clôture : 1 coût sur 2 clôtures simultanées"
 if [ "$n" = 1 ]; then echo "PASS concurrence : 1 affectation sur 2 tentatives simultanées"; else echo "FAIL concurrence : $n affectations (attendu 1)"; exit 1; fi

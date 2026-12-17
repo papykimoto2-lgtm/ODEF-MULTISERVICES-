@@ -15,7 +15,7 @@
 - Les données sont dans `pi_*(id text, data jsonb, updated_at)`. Le HUB ne lit jamais ces tables en direct.
 
 ## Installation (ordre impératif)
-1. Appliquer `supabase/dist/all_0001_0026.sql`.
+1. Appliquer `supabase/dist/all_0001_0027.sql`.
 2. **Ne pas** brancher ImmoSuite sur ce projet avant l'étape 5.
 3. Déployer la fonction : `supabase functions deploy sso-immosuite`. Secrets : `SUPABASE_JWT_SECRET`, `ALLOWED_ORIGINS` (URL du HUB). Si le projet utilise des clés JWT asymétriques, le secret historique peut être indisponible : à vérifier avant.
 4. Dans la copie ODEF d'ImmoSuite : configurer l'URL/clé du projet ODEF (jamais celles d'un autre client) et ajouter, après `staffCharger()` :
