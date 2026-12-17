@@ -160,3 +160,6 @@ td.indent{padding-left:1.6rem}
 .track .pt.manual{fill:#fff;stroke:#b45309;stroke-width:2}
 .b-ok{background:#dcfce7;color:#166534}.b-warn{background:#fef3c7;color:#92400e}.b-bad{background:#fee2e2;color:#991b1b}
 .sigpad{display:block;max-width:100%;border:1px solid #c7d1da;border-radius:8px;background:#fff;touch-action:none}.stopcard{padding:12px;margin-bottom:10px}.btnlink{display:inline-flex;align-items:center;text-decoration:none}
+
+/* ODEF BTP Engineering — domain catalogue */
+.domain-card{min-width:0}.domain-card .domain-features{margin:.2rem 0 .4rem;padding-left:1.2rem;color:var(--m);font-size:.86rem}.domain-card .domain-features li{margin:.2rem 0}.domain-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))}.badge.b-planned{background:#fff1d6;color:#855000}.badge.b-partial{background:#e6eff8;color:#17466a}
