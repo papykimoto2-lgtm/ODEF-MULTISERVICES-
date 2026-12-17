@@ -70,5 +70,5 @@ export async function render(ctx, selected = null) {
       el('li', { textContent: 'Les modules existants sont conservés et étendus ; aucune reconstruction des chantiers, devis, DQE, marchés ou finances.' }),
       el('li', { textContent: 'Les modules à construire restent identifiés comme tels : aucun bouton ne déclenche une fonction fictive.' }),
       el('li', { textContent: 'Les calculs techniques afficheront hypothèses, unités, formules, sources et validation professionnelle.' }),
-      el('li', { textContent: 'Les intégrations Matériaux, Transport, Engins, Comptabilité et ImmoSuite réutiliseront les services ODEF existants.' })));
+      el('li', { textContent: 'Les intégrations Matériaux, Transport, Engins, Comptabilité et ImmoSuite réutiliseront les services ODEF existants.' }))));
 }
