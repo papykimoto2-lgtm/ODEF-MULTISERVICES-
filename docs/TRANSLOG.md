@@ -112,3 +112,13 @@ Migration `0027_translog_maintenance.sql`. Interface `#/maintenance`.
 - **Interface** : bouton « Demander un transport » et état de livraison dans la fiche vente Matériaux ; encart « Interconnexion des pôles » dans la synthèse chantier.
 - **Limites** : annuler une vente après demande de transport ne ferme pas la commande de transport (à refuser côté Transport) ; stock Matériaux et stock des entrepôts Transport restent indépendants ; pas de facturation automatique du transport vers la vente ; Froid et Soudure apparaissent seulement via les charges internes déjà existantes ; aucune écriture comptable ajoutée ; non testé en navigateur sur backend réel ; migration non appliquée sur Neon production.
 - **Tests** : `t33` (32 assertions), concurrence (2 demandes simultanées → 1 ordre). Mutation : sans le contrôle de tournée et avec l'écrasement des coûts, `t33` échoue.
+
+## J34 — Facturation transport (migration 0031)
+
+- `trp_invoice_trips` : verrou des voyages (triés), périmètre + module transport + droit comptable, prix > 0, un seul client, 1–200 voyages ; facture brouillon pôle `transport`, lignes compte 706, TVA du tenant. Réfère la vente Matériaux d'origine dans les notes.
+- `trp_invoice_order(commande)` : facture tous les voyages livrés d'une commande (refus si un voyage actif non livré).
+- `trp_billing_queue` : voyages livrés non facturés (client, commande, vente, ancienneté). Interface `#/facturation`.
+- `trp_billing_events` : journal immuable (facture / libération).
+- Libération automatique : suppression du brouillon ou avoir total émis (via validation d'avoir existante) → voyages refacturables.
+- Écritures : émission via `acct_issue_invoice` (journal VE existant : 411 / 706 / TVA). Aucun compte nouveau. **À valider par l'expert-comptable** : compte 706 pour toutes prestations, TVA, refacturation carburant/péages.
+- Limites : une facture transport distincte de la facture Matériaux (pas de fusion) ; pas de facturation partielle d'un voyage ; vente annulée après facturation du transport = avoir manuel.

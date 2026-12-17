@@ -7,7 +7,7 @@ db="erp_conc_$$"
 psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
 trap 'psql -qX -d postgres -c "drop database $db" >/dev/null' EXIT
 P="psql -qX -d $db -v ON_ERROR_STOP=1"
-{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0030.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
+{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0031.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
 $P >/dev/null <<'SQL'
 insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000002','m@t.test','x');
 insert into tenants(id,name,slug) values ('aaaaaaaa-0000-0000-0000-000000000001','ODEF','odef');
@@ -232,3 +232,19 @@ no=$(psql -qXAt -d $db -c "select count(*) from trp_orders where source_id = '$S
 if [ "$no" != 1 ]; then echo "FAIL concurrence demande de transport : $no ordres (attendu 1)"; exit 1; fi
 echo "PASS concurrence demande de transport : 1 ordre sur 2 demandes simultanées"
 if [ "$n" = 1 ]; then echo "PASS concurrence : 1 affectation sur 2 tentatives simultanées"; else echo "FAIL concurrence : $n affectations (attendu 1)"; exit 1; fi
+# Scénario 11 (J34) : deux facturations simultanées du même voyage livré → une seule facture
+O='00000000-0000-0000-0000-000000000001'
+VB=$(psql -qXAt -d $db -c "select id from trp_vehicles limit 1")
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+insert into auth.users(id,email,encrypted_password) values ('$O','o@t.test','x');
+select seed_compta('aaaaaaaa-0000-0000-0000-000000000001');
+insert into profiles(id,tenant_id,role,full_name) values ('$O','aaaaaaaa-0000-0000-0000-000000000001','owner','O');
+insert into trp_trips(tenant_id,vehicle_id,customer_id,trip_date,origin,destination,cargo,price,status,delivered_at) values ('aaaaaaaa-0000-0000-0000-000000000001','$VB','$CU',current_date - 30,'Abidjan','Facturation conc','Sacs',7000,'livre',now());
+SQL
+TF=$(psql -qXAt -d $db -c "select id from trp_trips where destination = 'Facturation conc'")
+inv() { psql -qXAt -d $db -c "set role authenticated; select set_config('request.jwt.claims','{\"sub\":\"$O\",\"role\":\"authenticated\"}',false); select trp_invoice_trips(array['$TF']::uuid[]); select pg_sleep(1.5);" >/dev/null 2>/tmp/inv.err; }
+inv & inv & wait
+ni=$(psql -qXAt -d $db -c "select count(*) from acct_invoices where pole = 'transport' and id in (select invoice_id from trp_trips where id = '$TF')")
+nl=$(psql -qXAt -d $db -c "select count(*) from acct_invoice_lines where designation like '%Facturation conc%'")
+if [ "$ni" != 1 ] || [ "$nl" != 1 ]; then echo "FAIL concurrence facturation : $ni facture liée, $nl lignes (attendu 1, 1)"; exit 1; fi
+echo "PASS concurrence facturation : 1 facture sur 2 demandes simultanées"
