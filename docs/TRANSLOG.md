@@ -122,3 +122,13 @@ Migration `0027_translog_maintenance.sql`. Interface `#/maintenance`.
 - Libération automatique : suppression du brouillon ou avoir total émis (via validation d'avoir existante) → voyages refacturables.
 - Écritures : émission via `acct_issue_invoice` (journal VE existant : 411 / 706 / TVA). Aucun compte nouveau. **À valider par l'expert-comptable** : compte 706 pour toutes prestations, TVA, refacturation carburant/péages.
 - Limites : une facture transport distincte de la facture Matériaux (pas de fusion) ; pas de facturation partielle d'un voyage ; vente annulée après facturation du transport = avoir manuel.
+
+## J35 — Conformité routière et incidents (migration 0032)
+
+- Limites : `gvw_max_kg` (PTAC véhicule) et `trp_axle_limits` (limite par nombre d'essieux, **source obligatoire**, réservée admin/owner). Limite effective = la plus basse. Aucune valeur légale préchargée : à saisir et valider.
+- `trp_weigh` : fige limite + surcharge, ticket unique, immuable ; surcharge → incident automatique (gravité 3).
+- Garde au départ (trigger `trp_trips_compliance`) : refus en surcharge sans dérogation ; pesée obligatoire si `require_weighing`.
+- `trp_overload_waive` : dérogation unique, motif ≥ 10 car., admin/owner, immuable.
+- Incidents : `trp_incident_open` / `trp_incident_status` (clôture motivée), numérotation INC-AAAA-n.
+- Vue `trp_compliance_view`, interface `#/conformite`.
+- Limites : pas de contrôle par essieu individuel (PTAC global uniquement) ; pesées saisies manuellement (pas d'interface pont-bascule) ; incident chauffeur depuis l'app terrain non encore branché ; temps de conduite/repos non traité (lot ultérieur).
