@@ -7,7 +7,7 @@ db="erp_conc_$$"
 psql -qX -d postgres -c "create database $db" >/dev/null || exit 2
 trap 'psql -qX -d postgres -c "drop database $db" >/dev/null' EXIT
 P="psql -qX -d $db -v ON_ERROR_STOP=1"
-{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0033.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
+{ $P -f tests/sql/00_platform.sql && $P -f supabase/dist/all_0001_0034.sql; } >/dev/null 2>&1 || { echo "FAIL chargement schéma"; exit 1; }
 $P >/dev/null <<'SQL'
 insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-000000000002','m@t.test','x');
 insert into tenants(id,name,slug) values ('aaaaaaaa-0000-0000-0000-000000000001','ODEF','odef');
@@ -259,3 +259,13 @@ act2 "$KA" & act2 "$KB" & wait
 na=$(psql -qXAt -d $db -c "select count(*) from trp_contracts where label like 'Contrat conc%' and status = 'actif'")
 if [ "$na" != 1 ]; then echo "FAIL concurrence contrats : $na actifs (attendu 1)"; exit 1; fi
 echo "PASS concurrence contrats : 1 contrat actif sur 2 activations chevauchantes"
+# Scénario 13 (J37) : dépôt de déclaration simultané sur le même dossier de transit → un seul événement
+psql -qX -d $db -v ON_ERROR_STOP=1 >/dev/null <<SQL
+insert into trp_transit_files(tenant_id,number,direction,origin_country,destination_country,goods_desc,declaration_no) values ('aaaaaaaa-0000-0000-0000-000000000001','TRN-CONC-1','import','Côte d''Ivoire','Burkina Faso','Marchandise conc','DEC-CONC');
+SQL
+TFL=$(psql -qXAt -d $db -c "select id from trp_transit_files where number = 'TRN-CONC-1'")
+adv() { psql -qXAt -d $db -c "set role authenticated; select set_config('request.jwt.claims','{\"sub\":\"$O\",\"role\":\"authenticated\"}',false); select trp_transit_advance('$TFL','depot_declaration'); select pg_sleep(1.5);" >/dev/null 2>&1; }
+adv & adv & wait
+ne=$(psql -qXAt -d $db -c "select count(*) from trp_transit_events where file_id = '$TFL' and kind = 'depot_declaration'")
+if [ "$ne" != 1 ]; then echo "FAIL concurrence transit : $ne dépôts (attendu 1)"; exit 1; fi
+echo "PASS concurrence transit : 1 dépôt sur 2 demandes simultanées"
