@@ -7739,6 +7739,7 @@ comment on table public.btp_project_classifications is
 create unique index btp_project_classifications_one_primary
   on public.btp_project_classifications (tenant_id, project_id)
   where is_primary;
+
 -- J32 : noyau de calculs BTP reproductibles, versionnés et auditables.
 -- Les résultats sont des aides au calcul ; la validation technique reste une décision humaine.
 create table public.btp_calculations (
