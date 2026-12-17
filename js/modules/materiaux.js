@@ -204,6 +204,10 @@ export async function mount(root, { sb, level, tab = 'stock', hideTabs = false }
     const toggle = () => { const ci = f.channel.value === 'chantier_interne'; f.project.parentElement.hidden = !ci; f.addr.parentElement.hidden = f.channel.value === 'comptoir'; f.customer.parentElement.hidden = ci; };
     const projL = field('Chantier (interne)', f.project), addrL = field('Adresse de livraison', f.addr), custL = field('Client', f.customer);
     f.channel.onchange = toggle;
+    const DV = { aucune: 'Aucun transport demandé', demandee: 'Transport demandé — en attente de chiffrage', confirmee: 'Transport confirmé — à planifier', planifiee: 'Transport planifié', en_cours: 'Livraison en cours', livree: 'Livrée par le transport', refusee: 'Transport refusé' };
+    const transportLine = el('p', { className: 'muted' });
+    const canShip = id && ['livraison', 'chantier_interne'].includes(s.channel) && ['confirme', 'livre'].includes(s.status);
+    if (canShip) sb.rpc('ops_sales_delivery', { p_ids: [id] }).then(({ data }) => { const d = data?.[0]; transportLine.textContent = d ? `🚚 ${DV[d.state] || d.state}${d.order_number ? ' · ' + d.order_number : ''}${d.trips ? ` · ${d.delivered_trips}/${d.trips} voyage(s) livré(s)` : ''}` : ''; });
     body.replaceChildren(el('form', { className: 'form', onsubmit: async (e) => {
       e.preventDefault();
       if (!ed.count()) return fail({ message: 'Ajouter au moins une ligne' });
@@ -212,12 +216,13 @@ export async function mount(root, { sb, level, tab = 'stock', hideTabs = false }
         discount: num(f.discount.value), delivery_address: f.addr.value.trim(), notes: f.notes.value.trim() }, p_lines: ed.data() }), 'Brouillon enregistré', salesView);
     } },
       el('button', { type: 'button', className: 'ghost', textContent: '← Ventes', onclick: salesView }),
-      el('h2', { textContent: `${s.number} · ${SALE_ST[s.status]}${s.delivery_number ? ' · ' + s.delivery_number : ''}` }),
+      el('h2', { textContent: `${s.number} · ${SALE_ST[s.status]}${s.delivery_number ? ' · ' + s.delivery_number : ''}` }), transportLine,
       el('div', { className: 'grid3' }, field('Canal', f.channel), field('Tarif', f.tier)), custL, projL, addrL, ed.node,
       el('div', { className: 'grid3' }, field('Remise (F)', f.discount)), total, field('Notes', f.notes),
       el('div', { className: 'actions' },
         editable && el('button', { type: 'submit', textContent: 'Enregistrer' }),
         editable && id && el('button', { type: 'button', textContent: 'Confirmer', onclick: () => act(sb.rpc('mat_confirm_sale', { p_id: id }), (r) => ({ livre: 'Vente livrée', confirme: 'Stock réservé', en_validation: 'Remise soumise à validation' })[r] || 'OK', salesView) }),
+        canWrite && id && s.status === 'confirme' && ['livraison', 'chantier_interne'].includes(s.channel) && el('button', { type: 'button', className: 'ghost', textContent: 'Demander un transport', onclick: () => act(sb.rpc('ops_sale_request_transport', { p_sale: id }), 'Demande de transport envoyée', salesView) }),
         canWrite && id && s.status === 'confirme' && el('button', { type: 'button', textContent: 'Marquer livrée (sortie de stock)', onclick: () => act(sb.rpc('mat_deliver_sale', { p_id: id }), 'Livraison enregistrée', salesView) }),
         canWrite && id && ['brouillon', 'en_validation', 'confirme'].includes(s.status) && el('button', { type: 'button', className: 'danger', textContent: 'Annuler', onclick: () => confirm('Annuler cette vente ?') && act(sb.rpc('mat_cancel_sale', { p_id: id }), 'Vente annulée', salesView) }),
         id && el('button', { type: 'button', className: 'ghost', textContent: 'Imprimer', onclick: () => print() }))));

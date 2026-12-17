@@ -40,6 +40,23 @@ export async function render(ctx, id, tab) {
       kpi('Marge réelle', fmt(fin.margin_actual), { tone: num(fin.margin_actual) < 0 ? 'bad' : '' }), kpi('Retenue tenue', fmt(fin.retention_held)));
   }
 
+  // Consolidation inter-pôles : origine des dépenses et activité des pôles liés au chantier (blocs limités aux modules accessibles)
+  function polesPanel() {
+    const box = el('div', {});
+    sb.rpc('ops_project_poles', { p_project: id }).then(({ data, error }) => {
+      if (error || !data) return;
+      const rows = [];
+      for (const o of data.origins || []) rows.push([o.origin, fmt(o.amount), o.unpaid ? fmt(o.unpaid) : '—']);
+      const act = [];
+      if (data.transport) act.push(`🚚 Transport : ${data.transport.delivered}/${data.transport.trips} voyage(s) livré(s), ${fmt(data.transport.km)} km${data.transport_orders_open ? `, ${data.transport_orders_open} commande(s) ouverte(s)` : ''}`);
+      if (data.materiaux) act.push(`🧱 Matériaux : ${data.materiaux.delivered}/${data.materiaux.sales} vente(s) livrée(s)${data.materiaux.to_deliver ? `, ${data.materiaux.to_deliver} à livrer` : ''}`);
+      if (data.engins) act.push(`🚜 Engins : ${data.engins.active} contrat(s) actif(s) sur ${data.engins.contracts}`);
+      if (!rows.length && !act.length) return;
+      box.replaceChildren(section('Interconnexion des pôles', ...act.map((t) => el('p', { textContent: t })), rows.length ? table(['Origine des dépenses', 'Montant', 'Non réglé'], rows.map((r) => el('tr', {}, ...r.map((c, i) => el('td', { className: i ? 'r' : '', textContent: c }))))) : null));
+    });
+    return box;
+  }
+
   function synth() {
     const budgetPct = pct(spent, pr.budget);
     const byCat = CATS.map(([c, l]) => [l, exp.filter((x) => x.category === c).reduce((s, x) => s + num(x.amount), 0)]).filter((r) => r[1] > 0);
@@ -57,6 +74,7 @@ export async function render(ctx, id, tab) {
         kpi('Reste budget', fmt(num(pr.budget) - spent), { tone: num(pr.budget) - spent < 0 ? 'bad' : '' }), kpi('Marge réelle', fmt(fin.margin_actual), { tone: num(fin.margin_actual) < 0 ? 'bad' : 'good' }),
         kpi('Marge prévue', fmt(fin.margin_forecast), { tone: num(fin.margin_forecast) < 0 ? 'bad' : '' }), kpi('Retenue tenue', fmt(fin.retention_held)),
         kpi('Sous-traitance', fmt(fin.sub_paid), { sub: `engagé ${fmt(fin.sub_committed)}` }), kpi('Réserves ouvertes', String(fin.reserves_open || 0))),
+      polesPanel(),
       el('div', { className: 'cols' },
         section('Consommation du budget', meter(spent, pr.budget), el('small', { className: 'muted', textContent: `${fmt(spent)} sur ${fmt(pr.budget)}` }), byCat.length ? bars(byCat) : null),
         section('Avancement par phase', ...phaseEls)),
