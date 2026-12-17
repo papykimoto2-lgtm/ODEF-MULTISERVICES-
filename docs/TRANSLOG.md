@@ -140,3 +140,13 @@ Migration `0027_translog_maintenance.sql`. Interface `#/maintenance`.
 - `trp_contract_quote` (lecture, décomposition base / minimum / carburant / total), `trp_order_price_from_contract` (commande → devis avec contrat, ligne et décomposition tracés ; la confirmation reste humaine).
 - Interface `#/tarifs` (contrats, grille, indice, simulateur) et bouton « Chiffrer selon le contrat » dans la commande.
 - Aucun tarif ni indice préchargé. Limites : pas de remises de volume, pas de tarif par période de l'année, devis contractuel sans coûts prévisionnels (marge non calculée), pas d'avenant (clore et recréer), TVA gérée à la facturation.
+
+## J37 — Transit et international (migration 0034)
+
+- Dossier de transit `TRN-AA-n` (import / export / transit), lié à une commande et/ou un voyage (un dossier actif par voyage).
+- Pièces : types paramétrables (`trp_transit_doc_types`, admin/owner ; jeu de départ **indicatif** sur demande, à valider) ; pièces exigées créées à l'ouverture ; validation refusée si référence absente ou pièce périmée.
+- Machine à états verrouillée : ouvert → en douane (déclaration + toutes pièces exigées valides) → dédouané (droits/taxes payés) → livré (sortie de frontière enregistrée) → clos (aucun frais impayé) ; blocage/déblocage (motif) ; annulation motivée. Événements horodatés immuables.
+- Frais (droits, taxes, transit, frontière, amende, surestaries) : montant et nature figés, seul le paiement s'enregistre ; indicateur refacturable.
+- Un voyage lié ne peut être livré tant que son dossier n'est pas livré.
+- Vue `trp_transit_summary` (pièces valides/exigées, frais, heures de frontière). Interface `#/transit`.
+- Limites : aucune règle douanière codée (régimes, taux, codes : saisie libre) ; pas d'écriture comptable ni de refacturation automatique des débours (à valider avec l'expert-comptable) ; pas de téléversement de fichiers (référence seulement) ; pas d'interface avec les systèmes douaniers.

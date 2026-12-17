@@ -4,12 +4,13 @@ const view = async (m, ...a) => (await import(m)).render(...a);
 
 boot({
   module: 'transport', icon: '🚛', name: 'Transport', title: 'ODEF Transport — Voyages, véhicules, chauffeurs',
-  nav: [['#/', '📊', 'Tableau de bord'], ['#/commandes', '📦', 'Commandes'], ['#/voyages', '🚚', 'Voyages'], ['#/suivi', '📍', 'Suivi'], ['#/depenses', '⛽', 'Dépenses'], ['#/maintenance', '🔧', 'Maintenance'], ['#/tarifs', '💲', 'Tarifs & contrats'], ['#/conformite', '🛡️', 'Conformité'], ['#/facturation', '🧾', 'Facturation'], ['#/chauffeur', '📲', 'Ma tournée'], ['#/entrepots', '🏭', 'Entrepôts & tournées'], ['#/missions', '📄', 'Missions & documents'], ['#/flotte', '🚛', 'Flotte'], ['#/conducteurs', '🧑‍✈️', 'Conducteurs'], ['#/finance', '💰', 'Finance']],
+  nav: [['#/', '📊', 'Tableau de bord'], ['#/commandes', '📦', 'Commandes'], ['#/voyages', '🚚', 'Voyages'], ['#/suivi', '📍', 'Suivi'], ['#/depenses', '⛽', 'Dépenses'], ['#/maintenance', '🔧', 'Maintenance'], ['#/transit', '🛂', 'Transit'], ['#/tarifs', '💲', 'Tarifs & contrats'], ['#/conformite', '🛡️', 'Conformité'], ['#/facturation', '🧾', 'Facturation'], ['#/chauffeur', '📲', 'Ma tournée'], ['#/entrepots', '🏭', 'Entrepôts & tournées'], ['#/missions', '📄', 'Missions & documents'], ['#/flotte', '🚛', 'Flotte'], ['#/conducteurs', '🧑‍✈️', 'Conducteurs'], ['#/finance', '💰', 'Finance']],
   route: (ctx, p) => {
     if (p[0] === 'voyages' || p[0] === 'vehicules' || p[0] === 'chauffeurs') return view('./views/gestion.js', ctx, { voyages: 'trips', vehicules: 'veh', chauffeurs: 'drv' }[p[0]]);
     if (p[0] === 'commandes') return view('./views/commandes.js', ctx, p[1] || null);
     if (p[0] === 'flotte') return view('./views/flotte.js', ctx, p[1] || null);
     if (p[0] === 'conducteurs') return view('./views/conducteurs.js', ctx, p[1] || null);
+    if (p[0] === 'transit') return view('./views/transit.js', ctx, p[1] || null);
     if (p[0] === 'tarifs') return view('./views/tarifs.js', ctx, p[1] || null);
     if (p[0] === 'conformite') return view('./views/conformite.js', ctx);
     if (p[0] === 'facturation') return view('./views/facturation.js', ctx);
