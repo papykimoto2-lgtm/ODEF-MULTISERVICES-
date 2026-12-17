@@ -75,6 +75,7 @@ export async function render(ctx, id) {
       el('button', { type: 'submit', textContent: 'Calculer le devis' }));
     const note = (label, fn) => () => { const n = prompt(label); if (n === null) return; fn(n); };
     const acts = canWrite && el('div', { className: 'actions' },
+      ['demande', 'devis'].includes(x.status) && x.customer_id && el('button', { className: 'ghost', textContent: 'Chiffrer selon le contrat', onclick: () => run(sb.rpc('trp_order_price_from_contract', { p_id: oid, p_km: q.dist.value === '' ? null : num(q.dist.value) }), 'Devis calculé depuis le contrat') }),
       x.status === 'devis' && el('button', { textContent: 'Confirmer (accord client)', onclick: () => run(sb.rpc('trp_order_decide', { p_id: oid, p_to: 'confirme', p_note: null }), 'Commande confirmée') }),
       ['demande', 'devis'].includes(x.status) && el('button', { className: 'ghost', textContent: 'Refuser', onclick: note('Motif du refus', (n) => run(sb.rpc('trp_order_decide', { p_id: oid, p_to: 'refuse', p_note: n }), 'Demande refusée')) }),
       ['demande', 'devis', 'confirme', 'planifie'].includes(x.status) && el('button', { className: 'danger', textContent: 'Annuler', onclick: note('Motif de l\'annulation', (n) => run(sb.rpc('trp_order_decide', { p_id: oid, p_to: 'annule', p_note: n }), 'Commande annulée')) }),
